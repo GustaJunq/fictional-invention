@@ -14,7 +14,8 @@ const resources = fs.existsSync(path.join(dir, 'resources')) ? path.join(dir, 'r
 const asarFile = path.join(resources, 'app.asar');
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const asar = require('@electron/asar');
-const files: string[] = asar.listPackage(asarFile, { isPack: false });
+// Normalised to '/' (on Windows the listing uses '\\', which would make every check below vacuous).
+const files: string[] = (asar.listPackage(asarFile, { isPack: false }) as string[]).map((f) => f.replace(/\\/g, '/'));
 
 /** Anything that looks like the game build: its modules, data, packed models, media, cache folders. */
 const GAME = [/\.pk$/i, /\/cache\//, /game-cache/, /\/(assets|bundles)\/.*\.(js|json|png|webp|ogg|mp3|wav|fbx)$/i,

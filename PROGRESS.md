@@ -180,6 +180,13 @@ na descrição ("client para o jogo").
   "Abrir arquivo .trrun…" abre qualquer arquivo) e CLI `npm run trrun` (códigos de saída 0/1/2).
   O resumo compara o hash do jogo da run com o do jogo instalado em quem está validando.
 
+**Release `v0.1.0` publicada** (GitHub Releases): `ThirdRail-Setup-0.1.0.exe` (122 MB), `.blockmap` e
+`latest.yml` (lido pelo auto-update), gerados pelo workflow "Release (Windows)". O instalador publicado foi
+baixado e conferido: extraído com 7-Zip, o `app.asar` de dentro dele passa no `check-package` (nenhum
+arquivo do jogo, código do client presente, `app-update.yml` presente).
+O passo `check-package` falhou nesse workflow por um bug do próprio script (no Windows a listagem do asar
+usa `\`), corrigido depois da tag: as próximas versões rodam com a checagem corrigida.
+
 **Pendência de ambiente (não do projeto):** o `.exe` final do instalador não pôde ser gerado neste
 container. O electron-builder executa o gerador do desinstalador NSIS via wine no Linux, e o wine dá
 *segmentation fault* em qualquer executável aqui (testado com `wine cmd /c echo`). O pacote do app
@@ -237,8 +244,8 @@ Gravação de runs (Fase 6)
 - [ ] Ver o tamanho dos arquivos numa run longa (vários minutos com muitos inputs).
 
 Instalador e atualização (Fase 5)
-- [ ] Criar a tag `v0.1.0` e dar push → o workflow "Release (Windows)" gera `ThirdRail-Setup-0.1.0.exe`
-      e publica a release. (Ou rodar `npm run dist:win` num Windows.)
+- [x] Tag `v0.1.0` → workflow "Release (Windows)" gerou e publicou `ThirdRail-Setup-0.1.0.exe`.
+- [ ] Baixar o instalador da release e instalar no seu PC.
 - [ ] Instalar: ícone do ThirdRail no instalador, atalho na área de trabalho e no menu Iniciar, pasta escolhível.
       O Windows SmartScreen deve avisar (instalador sem assinatura de código) — esperado.
 - [ ] 1ª execução: tela "Baixando o jogo da fonte oficial…" com progresso → verificação → jogo abre.
