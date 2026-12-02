@@ -7,27 +7,27 @@ import { Settings } from './settings';
 import { SpeedrunTimer, formatTime } from './timer';
 
 const CSS = `
-#ssc-hud{position:fixed;bottom:10px;left:10px;z-index:2147483000;pointer-events:none;
+#tr-hud{position:fixed;bottom:10px;left:10px;z-index:2147483000;pointer-events:none;
   font:600 14px/1.25 ui-monospace,Menlo,Consolas,monospace;color:#fff;text-shadow:0 1px 2px #000,0 0 4px #000;}
-#ssc-hud .row{white-space:pre}
-#ssc-timer{font-size:28px;letter-spacing:.5px}
-#ssc-timer.armed{color:#cfd8dc}#ssc-timer.running{color:#7CFC00}#ssc-timer.paused{color:#ffd54f}
-#ssc-coins{color:#ffd54f}
-#ssc-status{font-size:12px;opacity:.85}
-#ssc-badge{position:fixed;top:6px;left:50%;transform:translateX(-50%);z-index:2147483001;pointer-events:none;
+#tr-hud .row{white-space:pre}
+#tr-timer{font-size:28px;letter-spacing:.5px}
+#tr-timer.armed{color:#cfd8dc}#tr-timer.running{color:#7CFC00}#tr-timer.paused{color:#ffd54f}
+#tr-coins{color:#ffd54f}
+#tr-status{font-size:12px;opacity:.85}
+#tr-badge{position:fixed;top:6px;left:50%;transform:translateX(-50%);z-index:2147483001;pointer-events:none;
   font:800 13px/1.2 system-ui,Segoe UI,Roboto,sans-serif;color:#fff;padding:4px 12px;border-radius:14px;
   text-shadow:0 1px 2px rgba(0,0,0,.6);white-space:nowrap;max-width:96vw;overflow:hidden;text-overflow:ellipsis}
-#ssc-badge.valid{background:rgba(46,125,50,.85);font-size:11px;padding:2px 9px}
-#ssc-badge.invalid{background:#c62828;font-size:15px}
-#ssc-badge.seed{background:#5e35b1;font-size:15px}
-#ssc-badge.practice{background:#ef6c00;font-size:15px}
-#ssc-frame{position:fixed;inset:0;z-index:2147482998;pointer-events:none;display:none}
-#ssc-frame.seed{display:block;box-shadow:inset 0 0 0 5px #7e57c2}
-#ssc-frame.practice{display:block;box-shadow:inset 0 0 0 5px #fb8c00}
-#ssc-frame.invalid{display:block;box-shadow:inset 0 0 0 5px #e53935}
-#ssc-flash{position:fixed;inset:0;z-index:2147482999;pointer-events:none;opacity:0;
+#tr-badge.valid{background:rgba(46,125,50,.85);font-size:11px;padding:2px 9px}
+#tr-badge.invalid{background:#c62828;font-size:15px}
+#tr-badge.seed{background:#5e35b1;font-size:15px}
+#tr-badge.practice{background:#ef6c00;font-size:15px}
+#tr-frame{position:fixed;inset:0;z-index:2147482998;pointer-events:none;display:none}
+#tr-frame.seed{display:block;box-shadow:inset 0 0 0 5px #7e57c2}
+#tr-frame.practice{display:block;box-shadow:inset 0 0 0 5px #fb8c00}
+#tr-frame.invalid{display:block;box-shadow:inset 0 0 0 5px #e53935}
+#tr-flash{position:fixed;inset:0;z-index:2147482999;pointer-events:none;opacity:0;
   box-shadow:inset 0 0 0 6px #ffd54f, inset 0 0 60px rgba(255,213,79,.55);transition:opacity .18s ease-out}
-#ssc-flash.on{opacity:1;transition:none}
+#tr-flash.on{opacity:1;transition:none}
 `;
 
 export class Overlay {
@@ -52,17 +52,17 @@ export class Overlay {
     const style = document.createElement('style');
     style.textContent = CSS;
     this.root = document.createElement('div');
-    this.root.id = 'ssc-hud';
-    this.timerEl = this.row('ssc-timer');
-    this.coinsEl = this.row('ssc-coins');
-    this.fpsEl = this.row('ssc-fps');
-    this.statusEl = this.row('ssc-status');
+    this.root.id = 'tr-hud';
+    this.timerEl = this.row('tr-timer');
+    this.coinsEl = this.row('tr-coins');
+    this.fpsEl = this.row('tr-fps');
+    this.statusEl = this.row('tr-status');
     this.flashEl = document.createElement('div');
-    this.flashEl.id = 'ssc-flash';
+    this.flashEl.id = 'tr-flash';
     this.badgeEl = document.createElement('div');
-    this.badgeEl.id = 'ssc-badge';
+    this.badgeEl.id = 'tr-badge';
     this.frameEl = document.createElement('div');
-    this.frameEl.id = 'ssc-frame';
+    this.frameEl.id = 'tr-frame';
     this.style = style;
     this.ensureMounted();
     requestAnimationFrame(this.tick);
@@ -102,7 +102,7 @@ export class Overlay {
     this.badgeEl.textContent = text;
     this.badgeEl.className = kind;
     this.frameEl.className = kind === 'valid' ? '' : kind;
-    document.title = kind === 'valid' ? 'Subway Speedrun Client — RUN VÁLIDA' : `Subway Speedrun Client — [${text}]`;
+    document.title = kind === 'valid' ? 'ThirdRail — RUN VÁLIDA' : `ThirdRail — [${text}]`;
   }
 
   flash() {

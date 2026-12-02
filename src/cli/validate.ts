@@ -23,9 +23,9 @@ const outDir = path.join(root, 'test-results');
 const phaseArg = process.argv.find((a) => a.startsWith('--phase='))?.split('=')[1] ?? 'all';
 const wants = (n: string) => phaseArg === 'all' || phaseArg.split(',').includes(n);
 
-if (process.platform === 'linux' && !process.env.DISPLAY && !process.env.SSC_UNDER_XVFB) {
+if (process.platform === 'linux' && !process.env.DISPLAY && !process.env.THIRDRAIL_UNDER_XVFB) {
   const r = spawnSync('xvfb-run', ['-a', '-s', '-screen 0 1280x800x24', process.execPath, __filename, ...process.argv.slice(2)], {
-    stdio: 'inherit', env: { ...process.env, SSC_UNDER_XVFB: '1' },
+    stdio: 'inherit', env: { ...process.env, THIRDRAIL_UNDER_XVFB: '1' },
   });
   process.exit(r.status ?? 1);
 }
@@ -67,10 +67,10 @@ async function launch(extraArgs: string[] = ['--vsync'], profile = 'profile'): P
   });
   page.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`));
   // (waitForURL does not settle for custom schemes; poll. Loading screen and game share the window.)
-  for (const t = Date.now(); !page.url().startsWith('ssc://'); ) {
+  for (const t = Date.now(); !page.url().startsWith('thirdrail://'); ) {
     if (Date.now() - t > 600000) throw new Error('game page never opened (download failed?)');
     await sleep(250);
-    page = app.windows().find((w) => w.url().startsWith('ssc://')) ?? page;
+    page = app.windows().find((w) => w.url().startsWith('thirdrail://')) ?? page;
   }
   return { app, page, logs, errors };
 }
@@ -83,7 +83,7 @@ async function closeApp(ctx: Ctx) {
 async function waitGameIdle(ctx: Ctx) {
   await ctx.page.waitForFunction(() => {
     const g = (window as any).game;
-    return !!g && g.state === 0 && !document.getElementById('message')?.offsetParent && (window as any).__ssc?.hooks().length > 0;
+    return !!g && g.state === 0 && !document.getElementById('message')?.offsetParent && (window as any).__thirdrail?.hooks().length > 0;
   }, undefined, { timeout: 180000, polling: 500 });
 }
 
@@ -108,21 +108,21 @@ async function phase1() {
     await waitGameIdle(ctx);
     check('P1 game loaded (window.game in IDLE state)', true);
     const probe = await page.evaluate(() => ({
-      hasSsc: !!(window as any).__ssc,
+      hasClient: !!(window as any).__thirdrail,
       stub: typeof (window as any).PokiSDK?.init === 'function',
-      scripts: [...document.scripts].map((s) => s.src).filter((s) => s && !s.startsWith('ssc://')),
+      scripts: [...document.scripts].map((s) => s.src).filter((s) => s && !s.startsWith('thirdrail://')),
     }));
-    check('P1 client injected', probe.hasSsc);
+    check('P1 client injected', probe.hasClient);
     check('P1 Poki SDK replaced by local stub', probe.stub);
     check('P1 no third-party <script> in page', probe.scripts.length === 0, probe.scripts.join(', '));
     await page.waitForTimeout(3000);
-    const fps = await page.evaluate(() => (window as any).__ssc.overlay.fps as number);
+    const fps = await page.evaluate(() => (window as any).__thirdrail.overlay.fps as number);
     check('P1 FPS counter running', fps > 0, `${fps.toFixed(1)} fps (software GL, vsync)`);
-    const hud = await page.evaluate(() => document.getElementById('ssc-timer')?.textContent);
+    const hud = await page.evaluate(() => document.getElementById('tr-timer')?.textContent);
     check('P1 HUD timer visible and armed before the run', hud === '0:00.000', String(hud));
     await page.keyboard.press('KeyQ'); // a menu keypress must NOT start the timer (run start does)
     await page.waitForTimeout(300);
-    const st = await page.evaluate(() => (window as any).__ssc.timer.state);
+    const st = await page.evaluate(() => (window as any).__thirdrail.timer.state);
     check('P1 menu input does not start the timer', st === 'armed', st);
     await screenshot(ctx, 'phase1-idle.png');
     check('P1 no console errors / page errors', ctx.errors.length === 0, ctx.errors.slice(0, 5).join(' | '));
@@ -138,7 +138,7 @@ async function phase1() {
     await waitGameIdle(un);
     const sw = await un.app.evaluate(({ app }) => [app.commandLine.hasSwitch('disable-frame-rate-limit'), app.commandLine.hasSwitch('disable-gpu-vsync')]);
     await un.page.waitForTimeout(4000);
-    const fps = await un.page.evaluate(() => (window as any).__ssc.overlay.fps as number);
+    const fps = await un.page.evaluate(() => (window as any).__thirdrail.overlay.fps as number);
     check('P1 frame-rate limit disabled (uncapped)', sw[0] && sw[1], `switches=${JSON.stringify(sw)}, measured ${fps.toFixed(1)} fps on software GL`);
   } finally { await closeApp(un); }
 }
@@ -197,27 +197,27 @@ async function phaseLiveSplit() {
   try {
     const { page } = ctx;
     await waitGameIdle(ctx);
-    const hooks = await page.evaluate(() => (window as any).__ssc.hooks() as string[]);
+    const hooks = await page.evaluate(() => (window as any).__thirdrail.hooks() as string[]);
     const expected = ['game.runWithIntro', 'game.run', 'game.runFromIntro', 'game.idle', 'game.gameover', 'game.revive', 'stats.coins'];
     check('P3 all game hooks installed', expected.every((h) => hooks.includes(h)), hooks.join(', '));
-    await page.waitForFunction(() => (window as any).__ssc.liveSplit.status === 'connected', undefined, { timeout: 15000 }).catch(() => {});
+    await page.waitForFunction(() => (window as any).__thirdrail.liveSplit.status === 'connected', undefined, { timeout: 15000 }).catch(() => {});
     check('LS client connected to LiveSplit server', ls.connections() > 0);
-    check('P3 hook logs coin value read', ctx.logs.some((l) => /\[ssc\] hook coins read = \d+/.test(l)));
+    check('P3 hook logs coin value read', ctx.logs.some((l) => /\[thirdrail\] hook coins read = \d+/.test(l)));
 
     await skipTutorial(ctx);
     await page.mouse.click(640, 520); // "press to play"
     await page.waitForFunction(() => (window as any).game.state === 1, undefined, { timeout: 30000 });
     await sleep(500);
-    check('P3 hook logs run start', ctx.logs.some((l) => /\[ssc\] hook run start #1/.test(l)));
+    check('P3 hook logs run start', ctx.logs.some((l) => /\[thirdrail\] hook run start #1/.test(l)));
     check('LS reset + starttimer sent on run start', ls.got[0] === 'reset' && ls.got[1] === 'starttimer', JSON.stringify(ls.got));
-    const t1 = await page.evaluate(() => (window as any).__ssc.timer.state);
+    const t1 = await page.evaluate(() => (window as any).__thirdrail.timer.state);
     check('HUD timer running after run start', t1 === 'running', t1);
 
     // Collect a real coin (steering bot, restarting through the game's own flow on death).
     let attempts = 1; let coin = false;
     for (let i = 0; i < 600 && !coin; i++) {
       await sleep(150);
-      const st = await page.evaluate(() => [(window as any).game.state, (window as any).__ssc.runInfo.coins]);
+      const st = await page.evaluate(() => [(window as any).game.state, (window as any).__thirdrail.runInfo.coins]);
       if (st[1] > 0) { coin = true; break; }
       if (st[0] === 3) {
         if (attempts >= 6) break;
@@ -235,12 +235,12 @@ async function phaseLiveSplit() {
     if (!coin) await screenshot(ctx, 'livesplit-no-coin.png');
     if (coin) {
       await sleep(1500);
-      const after = await page.evaluate(() => ({ state: (window as any).game.state, dead: (window as any).game.hero.player.dead, timer: (window as any).__ssc.timer.state, hud: document.getElementById('ssc-coins')?.textContent }));
+      const after = await page.evaluate(() => ({ state: (window as any).game.state, dead: (window as any).game.hero.player.dead, timer: (window as any).__thirdrail.timer.state, hud: document.getElementById('tr-coins')?.textContent }));
       check('LS pause sent on coin pickup', ls.got[ls.got.length - 1] === 'pause', JSON.stringify(ls.got));
       check('Autokill: hero dead / game over after coin', after.state === 3 && after.dead === true, JSON.stringify(after));
       check('HUD timer paused after coin', after.timer === 'paused', after.timer);
       check('HUD coin counter shows the pickup', /Moedas: [1-9]/.test(after.hud ?? ''), String(after.hud));
-      check('P3 hook logs coin pickup', ctx.logs.some((l) => /\[ssc\] hook coin pickup: 0 -> 1/.test(l)));
+      check('P3 hook logs coin pickup', ctx.logs.some((l) => /\[thirdrail\] hook coin pickup: 0 -> 1/.test(l)));
       await screenshot(ctx, 'livesplit-coin-autokill.png');
     }
     const n = ls.got.length;
@@ -264,30 +264,30 @@ async function phaseTrack() {
     await waitGameIdle(ctx);
     await skipTutorial(ctx);
     const cfg = await page.evaluate(() => {
-      const c = (window as any).__ssc.config();
-      return c ? { chunk: c.chunk, route: c.route, tapped: (window as any).__ssc.tapped().length } : null;
+      const c = (window as any).__thirdrail.config();
+      return c ? { chunk: c.chunk, route: c.route, tapped: (window as any).__thirdrail.tapped().length } : null;
     });
     check('P2 game config reached through export tap', !!cfg && cfg.chunk === '' && cfg.route === '', JSON.stringify(cfg));
-    const cat = await page.evaluate(async () => (await (window as any).__ssc.track.loadChunkCatalog()).length);
+    const cat = await page.evaluate(async () => (await (window as any).__thirdrail.track.loadChunkCatalog()).length);
     check('P2 chunk catalog built from game data', cat === 50, `${cat} chunks`);
-    const sections = await page.evaluate(() => (window as any).__ssc.track.sectionNames().length);
+    const sections = await page.evaluate(() => (window as any).__thirdrail.track.sectionNames().length);
     check('P2 route section pool readable', sections > 20, `${sections} sections`);
     const bad = await page.evaluate(async () => {
-      try { await (window as any).__ssc.track.forceChunks(['does_not_exist']); return 'accepted'; } catch (e) { return String(e); }
+      try { await (window as any).__thirdrail.track.forceChunks(['does_not_exist']); return 'accepted'; } catch (e) { return String(e); }
     });
     check('Track: unknown chunk name rejected (game would place an empty chunk)', /unknown chunk/.test(bad), bad);
 
     const FORCED = 'default_epic';
-    await page.evaluate(async (n) => (window as any).__ssc.track.forceChunks([n]), FORCED);
-    const set = await page.evaluate(() => (window as any).__ssc.config().chunk);
+    await page.evaluate(async (n) => (window as any).__thirdrail.track.forceChunks([n]), FORCED);
+    const set = await page.evaluate(() => (window as any).__thirdrail.config().chunk);
     check('Track: config.chunk edited', set === FORCED, set);
 
     await page.mouse.click(640, 520);
     await page.waitForFunction(() => (window as any).game.state === 1, undefined, { timeout: 30000 });
     // Let a few chunks get placed (the run starts with intro + 3 queued chunks).
-    await page.waitForFunction(() => (window as any).__ssc.runInfo.chunks.length >= 4, undefined, { timeout: 60000, polling: 300 }).catch(() => {});
+    await page.waitForFunction(() => (window as any).__thirdrail.runInfo.chunks.length >= 4, undefined, { timeout: 60000, polling: 300 }).catch(() => {});
     const placed = await page.evaluate(() => ({
-      names: (window as any).__ssc.runInfo.chunks as string[],
+      names: (window as any).__thirdrail.runInfo.chunks as string[],
       lengths: (window as any).game.level.chunks.map((c: any) => [c.node?.__name, c.length]),
     }));
     const afterIntro = placed.names.filter((n) => n !== 'intro');
@@ -308,7 +308,7 @@ async function phaseTrack() {
 
     // Case A - no-coin mode ON: normal death -> LiveSplit pause + "Save me!" skipped.
     // Fresh run, normal route, killed as soon as the player has control (before any coin).
-    await page.evaluate(() => (window as any).__ssc.track.clearForcing());
+    await page.evaluate(() => (window as any).__thirdrail.track.clearForcing());
     if ((await page.evaluate(() => (window as any).game.state)) !== 3) {
       await dieNow();
       await page.waitForFunction(() => (window as any).game.state === 3, undefined, { timeout: 15000 });
@@ -317,7 +317,7 @@ async function phaseTrack() {
     await page.evaluate(() => (window as any).game.app.nav.toGame());
     await page.waitForFunction(() => (window as any).game.state === 1, undefined, { timeout: 30000 });
     const nA = ls.got.length;
-    const coinsA = await page.evaluate(() => { const c = (window as any).__ssc.runInfo.coins; (window as any).game.hero.player.die('validate'); return c; });
+    const coinsA = await page.evaluate(() => { const c = (window as any).__thirdrail.runInfo.coins; (window as any).game.hero.player.die('validate'); return c; });
     await page.waitForFunction(() => (window as any).game.state === 3, undefined, { timeout: 15000 });
     await sleep(2500); // nav opens "Save me!" ~0.75s after game over
     check('Death A (no-coin mode, 0 coins): LS pause sent', coinsA === 0 && ls.got.slice(nA).includes('pause'), `coins=${coinsA} ls=${JSON.stringify(ls.got.slice(nA))}`);
@@ -326,7 +326,7 @@ async function phaseTrack() {
     await screenshot(ctx, 'death-nocoin-end-of-run.png');
 
     // Case B - no-coin mode OFF: LS still pauses on death (pauseOnDeath), "Save me!" shown as usual.
-    await page.evaluate(() => { (window as any).__ssc.settings.coinEndsRun = false; });
+    await page.evaluate(() => { (window as any).__thirdrail.settings.coinEndsRun = false; });
     const skippedBefore = ctx.logs.filter((l) => /save-me skipped/.test(l)).length;
     await page.evaluate(() => (window as any).game.app.nav.toGame());
     await page.waitForFunction(() => (window as any).game.state === 1, undefined, { timeout: 30000 });
@@ -340,10 +340,10 @@ async function phaseTrack() {
     const b = { skippedLogs: skippedAfter - skippedBefore, saveMe: await saveMeOpen() };
     check('Death B: "Save me!" NOT skipped outside no-coin mode', b.skippedLogs === 0 && b.saveMe, JSON.stringify(b));
     await screenshot(ctx, 'death-normal-saveme.png');
-    await page.evaluate(() => { (window as any).__ssc.settings.coinEndsRun = true; });
+    await page.evaluate(() => { (window as any).__thirdrail.settings.coinEndsRun = true; });
 
-    await page.evaluate(() => (window as any).__ssc.track.clearForcing());
-    const cleared = await page.evaluate(() => (window as any).__ssc.config().chunk);
+    await page.evaluate(() => (window as any).__thirdrail.track.clearForcing());
+    const cleared = await page.evaluate(() => (window as any).__thirdrail.config().chunk);
     check('Track: forcing cleared (config back to default)', cleared === '', JSON.stringify(cleared));
     check('Track: no console errors / page errors', ctx.errors.length === 0, ctx.errors.slice(0, 5).join(' | '));
   } finally {
@@ -368,15 +368,15 @@ async function seedRun(cap: number, seedValue: number | null, minChunks: number)
     await waitGameIdle(ctx);
     await skipTutorial(ctx);
     await page.evaluate((sv) => {
-      const ssc = (window as any).__ssc;
-      ssc.settings.coinEndsRun = false;
-      ssc.settings.autokill = false;
-      ssc.config().god = true;
+      const tr = (window as any).__thirdrail;
+      tr.settings.coinEndsRun = false;
+      tr.settings.autokill = false;
+      tr.config().god = true;
       // Isolate track generation from player interaction: the hero passes through
       // obstacles and collects nothing (a pickup grabbed at one frame rate and missed
       // at another, e.g. a jetpack, would legitimately change the following chunks).
       (window as any).game.physics.resolveHit = () => {};
-      if (sv !== null) ssc.seed().enable(sv); else ssc.seed().disable();
+      if (sv !== null) tr.seed().enable(sv); else tr.seed().disable();
     }, seedValue);
     await page.mouse.click(240, 210);
     await page.waitForFunction(() => (window as any).game.state === 1, undefined, { timeout: 60000 });
@@ -384,12 +384,12 @@ async function seedRun(cap: number, seedValue: number | null, minChunks: number)
     const t0 = Date.now();
     while (Date.now() - t0 < 420000) {
       await sleep(2000);
-      const st = await page.evaluate(() => ({ n: (window as any).__ssc.runInfo.prints.length, fps: (window as any).__ssc.overlay.fps, state: (window as any).game.state }));
+      const st = await page.evaluate(() => ({ n: (window as any).__thirdrail.runInfo.prints.length, fps: (window as any).__thirdrail.overlay.fps, state: (window as any).game.state }));
       samples.push(st.fps);
       if (st.n >= minChunks || st.state === 3) break;
     }
     const out = await page.evaluate(() => ({
-      prints: (window as any).__ssc.runInfo.prints.map((p: any) => ({ ...p })),
+      prints: (window as any).__thirdrail.runInfo.prints.map((p: any) => ({ ...p })),
       state: (window as any).game.state,
       distance: (window as any).game.stats.distance | 0,
     }));
@@ -443,7 +443,7 @@ async function phaseSeed() {
 // ---------------------------------------------------------------- modes + F1 menu (UI only, no DevTools)
 /*
  * Playwright's selector actions (click, waitForSelector, selectOption) wait on
- * actionability checks that never settle on ssc:// pages (same family of issue
+ * actionability checks that never settle on thirdrail:// pages (same family of issue
  * as waitForURL / reload). So the UI is driven with real mouse clicks at the
  * element's on-screen position, and <select> changes like the browser does
  * (focus by click, set value, dispatch "change").
@@ -473,10 +473,10 @@ async function uiSelect(page: Page, selector: string, value: string) {
   if (!ok) throw new Error(`option ${value} not in ${selector}`);
   await sleep(250);
 }
-const menuIsOpen = (page: Page) => page.evaluate(() => !!document.querySelector('#ssc-menu.open') && (window as any).__ssc.menu()?.open === true);
+const menuIsOpen = (page: Page) => page.evaluate(() => !!document.querySelector('#tr-menu.open') && (window as any).__thirdrail.menu()?.open === true);
 async function toggleMenu(page: Page, want: boolean) {
   await page.keyboard.press('F1');
-  await page.waitForFunction((w) => (window as any).__ssc.menu()?.open === w, want, { timeout: 5000, polling: 100 });
+  await page.waitForFunction((w) => (window as any).__thirdrail.menu()?.open === w, want, { timeout: 5000, polling: 100 });
 }
 async function phaseModes() {
   const ls = await mockLiveSplit();
@@ -485,12 +485,12 @@ async function phaseModes() {
     const { page } = ctx;
     await waitGameIdle(ctx);
     await skipTutorial(ctx);
-    const badge = () => page.evaluate(() => ({ kind: document.getElementById('ssc-badge')?.className, text: document.getElementById('ssc-badge')?.textContent, frame: document.getElementById('ssc-frame')?.className, title: document.title }));
-    const cfgChunk = () => page.evaluate(() => (window as any).__ssc.config().chunk as string);
+    const badge = () => page.evaluate(() => ({ kind: document.getElementById('tr-badge')?.className, text: document.getElementById('tr-badge')?.textContent, frame: document.getElementById('tr-frame')?.className, title: document.title }));
+    const cfgChunk = () => page.evaluate(() => (window as any).__thirdrail.config().chunk as string);
     const st = () => page.evaluate(() => (window as any).game.state as number);
-    const placedAfterIntro = () => page.evaluate(() => ((window as any).__ssc.runInfo.chunks as string[]).filter((n) => n !== 'intro'));
-    const waitChunks = (n: number) => page.waitForFunction((k) => (window as any).__ssc.runInfo.chunks.filter((x: string) => x !== 'intro').length >= k, n, { timeout: 60000, polling: 300 });
-    const attempt = () => page.evaluate(() => (window as any).__ssc.runInfo.attempt as number);
+    const placedAfterIntro = () => page.evaluate(() => ((window as any).__thirdrail.runInfo.chunks as string[]).filter((n) => n !== 'intro'));
+    const waitChunks = (n: number) => page.waitForFunction((k) => (window as any).__thirdrail.runInfo.chunks.filter((x: string) => x !== 'intro').length >= k, n, { timeout: 60000, polling: 300 });
+    const attempt = () => page.evaluate(() => (window as any).__thirdrail.runInfo.attempt as number);
 
     let b = await badge();
     check('Modes: boots in valid mode (green badge, no frame, title)', b.kind === 'valid' && b.frame === '' && /RUN VÁLIDA/.test(b.title), JSON.stringify(b));
@@ -498,9 +498,9 @@ async function phaseModes() {
     // F1 opens the menu; pick "Treino no coin" and a chunk with the mouse/keyboard only.
     await toggleMenu(page, true);
     check('Menu: F1 opens the menu', await menuIsOpen(page));
-    await uiClick(page, '#ssc-menu .modes button[data-m="practice"]');
-    await uiSelect(page, '#ssc-chunk', 'default_tunnel');
-    await uiClick(page, '#ssc-menu input[name=ssc-rep][value="1"]');
+    await uiClick(page, '#tr-menu .modes button[data-m="practice"]');
+    await uiSelect(page, '#tr-chunk', 'default_tunnel');
+    await uiClick(page, '#tr-menu input[name=tr-rep][value="1"]');
     await sleep(500);
     check('Menu: practice chunk applied to the game config', (await cfgChunk()) === 'default_tunnel', await cfgChunk());
     await page.keyboard.press('KeyR'); // inside the menu: must NOT reach the game / quick reset
@@ -525,14 +525,14 @@ async function phaseModes() {
     // Quick reset in the middle of a run -> new attempt, same chunk.
     const a1 = await attempt();
     await page.keyboard.press('KeyR');
-    await page.waitForFunction((a) => (window as any).__ssc.runInfo.attempt > a && (window as any).game.state === 1, a1, { timeout: 30000 });
+    await page.waitForFunction((a) => (window as any).__thirdrail.runInfo.attempt > a && (window as any).game.state === 1, a1, { timeout: 30000 });
     await waitChunks(3);
     placed = await placedAfterIntro();
     check('Quick reset mid-run: new attempt on the chosen chunk', placed.length >= 3 && placed.every((n) => n === 'default_tunnel'), `attempt ${a1}->${await attempt()} ${JSON.stringify(placed)}`);
 
     // "Start on the chunk, then normal route".
     await toggleMenu(page, true);
-    await uiClick(page, '#ssc-menu input[name=ssc-rep][value="0"]');
+    await uiClick(page, '#tr-menu input[name=tr-rep][value="0"]');
     await toggleMenu(page, false);
     await page.keyboard.press('KeyR');
     await page.waitForFunction(() => (window as any).game.state === 1, undefined, { timeout: 30000 });
@@ -542,17 +542,17 @@ async function phaseModes() {
 
     // Seed mode from the menu.
     await toggleMenu(page, true);
-    await uiClick(page, '#ssc-menu .modes button[data-m="seed"]');
+    await uiClick(page, '#tr-menu .modes button[data-m="seed"]');
     await toggleMenu(page, false);
     b = await badge();
-    const seedOn = await page.evaluate(() => (window as any).__ssc.seed().active);
+    const seedOn = await page.evaluate(() => (window as any).__thirdrail.seed().active);
     check('Indicator: seed mode -> purple badge + frame, seed active', b.kind === 'seed' && b.frame === 'seed' && seedOn && (await cfgChunk()) === '', JSON.stringify(b));
 
     // Back to a valid run: everything vanilla again, LiveSplit driven.
     await toggleMenu(page, true);
-    await uiClick(page, '#ssc-menu .modes button[data-m="valid"]');
+    await uiClick(page, '#tr-menu .modes button[data-m="valid"]');
     await toggleMenu(page, false);
-    const vanilla = await page.evaluate(() => ({ chunk: (window as any).__ssc.config().chunk, route: (window as any).__ssc.config().route, seed: (window as any).__ssc.seed().active }));
+    const vanilla = await page.evaluate(() => ({ chunk: (window as any).__thirdrail.config().chunk, route: (window as any).__thirdrail.config().route, seed: (window as any).__thirdrail.seed().active }));
     check('Valid mode: config and seed back to vanilla', vanilla.chunk === '' && vanilla.route === '' && !vanilla.seed, JSON.stringify(vanilla));
     const n0 = ls.got.length;
     await page.keyboard.press('KeyR');
@@ -563,14 +563,14 @@ async function phaseModes() {
     check('Indicator: valid run -> green badge', b.kind === 'valid', JSON.stringify(b));
 
     // Tampering during a valid run is detected (config edited behind the client's back).
-    await page.evaluate(() => { (window as any).__ssc.config().god = true; });
+    await page.evaluate(() => { (window as any).__thirdrail.config().god = true; });
     await sleep(1200);
     b = await badge();
-    const att = await page.evaluate(() => (window as any).__ssc.modes().attempt);
-    const gate = await page.evaluate(() => (window as any).__ssc.modes().liveSplitAllowed());
+    const att = await page.evaluate(() => (window as any).__thirdrail.modes().attempt);
+    const gate = await page.evaluate(() => (window as any).__thirdrail.modes().liveSplitAllowed());
     check('Validity: altered config in valid mode -> red INVÁLIDA, attempt flagged, LiveSplit gated', b.kind === 'invalid' && /god/.test(b.text ?? '') && !att.valid && !gate, JSON.stringify({ b, att, gate }));
     await screenshot(ctx, 'invalid-config.png');
-    await page.evaluate(() => { (window as any).__ssc.config().god = false; });
+    await page.evaluate(() => { (window as any).__thirdrail.config().god = false; });
     check('Modes: no console errors / page errors', ctx.errors.length === 0, ctx.errors.slice(0, 5).join(' | '));
   } finally {
     saveLogs(ctx, 'console-modes.log');

@@ -3,7 +3,7 @@
  * module runs: Poki SDK stub, HUD overlay, read-only game hooks and the
  * LiveSplit run rules.
  */
-import { sscLog } from './console'; // must be first: captures console before the game disables it
+import { trLog } from './console'; // must be first: captures console before the game disables it
 import { installTapReceiver, gameConfig, tappedModules } from './tap';
 import { installBeaconFilter, installSdkStub } from './sdk-stub';
 import * as track from './track';
@@ -21,16 +21,16 @@ import { Menu } from './menu';
 import { setLiveSplitGate } from './livesplit';
 
 installTapReceiver(); // must exist before the game modules evaluate
-installSdkStub((m) => sscLog(m));
-installBeaconFilter((m) => sscLog(m));
+installSdkStub((m) => trLog(m));
+installBeaconFilter((m) => trLog(m));
 installFpsCap();
 const launch: { fpsCap: number; testMode: boolean } =
-  (window as any).sscNative?.launchOptions?.() ?? { fpsCap: 0, testMode: false };
+  (window as any).thirdrailNative?.launchOptions?.() ?? { fpsCap: 0, testMode: false };
 
 const settings = loadSettings();
 const timer = new SpeedrunTimer();
 const overlay = new Overlay(settings, timer);
-timer.onChange((s) => sscLog('timer', s, s === 'running' ? `(started by ${timer.startedBy})` : ''));
+timer.onChange((s) => trLog('timer', s, s === 'running' ? `(started by ${timer.startedBy})` : ''));
 // --fps-cap on the command line wins over the menu setting.
 setFpsCap(launch.fpsCap || settings.fpsCap);
 let seed: SeedController | null = null;
@@ -49,7 +49,7 @@ let gameRef: any = null;
 function quickReset() {
   const g = gameRef;
   if (!g?.app?.nav) return;
-  sscLog(`quick reset (state ${g.state})`);
+  trLog(`quick reset (state ${g.state})`);
   if (g.state === GameState.PAUSED) g.resume(0);
   void g.app.nav.toGame();
 }
@@ -62,7 +62,7 @@ window.addEventListener('keydown', (e) => {
   if (e.code === settings.resetKey) {
     e.preventDefault();
     if (rules) rules.reset(); else timer.reset();
-    sscLog('reset key');
+    trLog('reset key');
     return;
   }
   if (e.code === settings.quickResetKey) { e.preventDefault(); e.stopImmediatePropagation(); quickReset(); }
@@ -81,9 +81,9 @@ installGameHooks().then((game) => {
   modes.onChange(showBadge);
   showBadge();
   menu = new Menu(settings, modes, game, quickReset);
-  if (!gameConfig()) sscLog('WARNING: game config not found - track forcing unavailable');
+  if (!gameConfig()) trLog('WARNING: game config not found - track forcing unavailable');
   track.loadChunkCatalog().catch(() => {});
-}).catch((e) => sscLog('hook install failed', e));
+}).catch((e) => trLog('hook install failed', e));
 
 const api = {
   version: '0.4.0',
@@ -104,7 +104,7 @@ const api = {
   fpsCap,
   setFpsCap,
   launch,
-  log: sscLog,
+  log: trLog,
 };
-(window as unknown as { __ssc: typeof api }).__ssc = api;
-sscLog('client injected');
+(window as unknown as { __thirdrail: typeof api }).__thirdrail = api;
+trLog('client injected');

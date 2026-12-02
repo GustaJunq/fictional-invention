@@ -50,7 +50,7 @@ export const DEFAULTS: Settings = {
   fpsCap: 0,
 };
 
-const KEY = 'ssc:settings:v2'; // v2: pauseOnDeath default changed
+const KEY = 'thirdrail:settings:v1'; // v2: pauseOnDeath default changed
 
 export function loadSettings(): Settings {
   try {

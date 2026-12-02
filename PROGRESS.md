@@ -1,4 +1,4 @@
-# PROGRESS — Subway Speedrun Client
+# PROGRESS — ThirdRail
 
 Última atualização: **fase 4 concluída** — seed fixa validada em 30/60/sem limite de FPS,
 treino no coin no menu F1, reset rápido, separação clara entre run válida e treino.
@@ -80,7 +80,7 @@ O HUD mostra `LiveSplit: conectado/desconectado`; o client reconecta sozinho a c
   baixa `index.html`, todos os JS (estáticos + imports dinâmicos achados via desofuscação),
   todos os assets e os bundles que existem. 1307 arquivos, ~37 MB em `./cache` (gitignored),
   conferidos byte a byte com o CDN. Offline → última build em cache. Arquivo faltando → baixa sob demanda.
-- `src/core/game-server.ts`: protocolo `ssc://game/`; `index.html` sanitizado (sem Poki SDK, sem
+- `src/core/game-server.ts`: protocolo `thirdrail://game/`; `index.html` sanitizado (sem Poki SDK, sem
   script de captura de console, sem favicons/manifest) + client injetado.
 - `src/main/main.ts`: flags de performance do Chromium, FPS destravado, janela sem menu,
   **bloqueio de toda requisição http(s)** da página, popups e permissões negadas.
@@ -147,7 +147,7 @@ Limitações:
   dependem dessas ações: mesma seed + mesmas ações → mesma pista.
 - A dificuldade em modo seed sobe pela **distância** (tempo equivalente sem tropeços), não pelo
   relógio — necessário para não depender do FPS. Na run válida nada disso muda.
-- No Playwright, `waitForURL`, `reload`, `click`/`waitForSelector` não funcionam em páginas `ssc://`;
+- No Playwright, `waitForURL`, `reload`, `click`/`waitForSelector` não funcionam em páginas `thirdrail://`;
   o validador usa polling e cliques de mouse reais nas coordenadas dos elementos.
 
 ## Checklist para testar no seu PC

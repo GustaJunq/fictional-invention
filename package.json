@@ -1,8 +1,8 @@
 {
-  "name": "subway-speedrun-client",
+  "name": "thirdrail",
   "version": "0.1.0",
   "private": true,
-  "description": "Desktop client (Electron) for speedrunning Subway Surfers Web: clean wrapper, timer, read-only hooks, practice modes.",
+  "description": "ThirdRail - speedrun client (Electron) para o jogo Subway Surfers Web: janela limpa, LiveSplit, seed fixa, treino no coin e gravação de runs.",
   "main": "dist/main/main.js",
   "scripts": {
     "build": "node scripts/build.mjs",
@@ -22,5 +22,6 @@
   },
   "dependencies": {
     "webcrack": "^2.16.0"
-  }
+  },
+  "productName": "ThirdRail"
 }

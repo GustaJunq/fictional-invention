@@ -68,7 +68,7 @@ async function writeMeta(info: BuildInfo, meta: BuildMeta) {
 /** Asks the official Poki iframe page which game version is live right now. */
 export async function resolveLiveVersion(fetchImpl: FetchLike = fetch as unknown as FetchLike): Promise<string> {
   const qs = new URLSearchParams({
-    tag: 'pg-ssc', site_id: '3', iso_lang: 'en', country: 'US',
+    tag: 'pg-thirdrail', site_id: '3', iso_lang: 'en', country: 'US',
     poki_url: 'https://poki.com/en/g/subway-surfers', hoist: 'yes',
   });
   const r = await fetchImpl(`${POKI_GAMES_HOST}?${qs}`, {

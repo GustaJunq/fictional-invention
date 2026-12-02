@@ -8,7 +8,7 @@
  *   reset key                     -> LiveSplit: reset
  *   after autokill, or any death in no-coin mode -> "Save me!" skipped, straight to end of run
  */
-import { sscLog } from './console';
+import { trLog } from './console';
 import { GameEvent, killHero, onGameEvent, runInfo, setSaveMePolicy } from './game-events';
 import { Overlay } from './overlay';
 import { Settings } from './settings';
@@ -18,7 +18,7 @@ interface NativeBridge {
   livesplit(cmd: string): void;
   onLiveSplitStatus(cb: (status: string, detail: string) => void): void;
 }
-const native = (): NativeBridge | undefined => (window as any).sscNative;
+const native = (): NativeBridge | undefined => (window as any).thirdrailNative;
 
 export const liveSplitState = { status: 'unavailable', detail: '', sent: [] as string[], blocked: [] as string[] };
 
@@ -30,12 +30,12 @@ function send(cmd: string) {
   if (!gate()) {
     liveSplitState.blocked.push(cmd);
     if (liveSplitState.blocked.length > 50) liveSplitState.blocked.shift();
-    sscLog(`livesplit (blocked: not a valid run) ${cmd}`);
+    trLog(`livesplit (blocked: not a valid run) ${cmd}`);
     return;
   }
   liveSplitState.sent.push(cmd);
   if (liveSplitState.sent.length > 50) liveSplitState.sent.shift();
-  sscLog(`livesplit <- ${cmd}`);
+  trLog(`livesplit <- ${cmd}`);
   native()?.livesplit(cmd);
 }
 
@@ -43,7 +43,7 @@ export function installRunRules(game: any, settings: Settings, timer: SpeedrunTi
   native()?.onLiveSplitStatus((status, detail) => {
     liveSplitState.status = status;
     liveSplitState.detail = detail;
-    sscLog(`livesplit status: ${status} ${detail}`);
+    trLog(`livesplit status: ${status} ${detail}`);
     refreshStatus();
   });
   const refreshStatus = () => {

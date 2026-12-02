@@ -59,7 +59,7 @@ export function sanitizeIndexHtml(html: string): { html: string; removed: string
  *
  * ES module syntax cannot be obfuscated, so every chunk ends with a plain
  * `export{local as name,...}` clause. We append one statement that hands those
- * same bindings to the client (`globalThis.__sscTap`). Module code is
+ * same bindings to the client (`globalThis.__thirdrailTap`). Module code is
  * untouched; this only makes internal objects reachable - in particular the
  * game config singleton, whose `chunk` / `route` fields force track sections.
  * The client finds objects by shape, not by these minified names.
@@ -74,7 +74,7 @@ export function tapModuleExports(file: string, src: string): string {
     pairs.push(`${JSON.stringify(p[2] ?? p[1])}:()=>${p[1]}`);
   }
   // Getters (thunks) so live bindings are read at access time, never copied.
-  return `${src}\n;try{globalThis.__sscTap&&globalThis.__sscTap(${JSON.stringify(file)},{${pairs.join(',')}})}catch(e){}\n`;
+  return `${src}\n;try{globalThis.__thirdrailTap&&globalThis.__thirdrailTap(${JSON.stringify(file)},{${pairs.join(',')}})}catch(e){}\n`;
 }
 
 export function createGameServer(opts: ServerOptions) {

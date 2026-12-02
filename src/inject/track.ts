@@ -10,7 +10,7 @@
  * An unknown chunk name does NOT error in the game: it silently becomes an
  * empty chunk, so every name is validated against the catalog first.
  */
-import { sscLog, sscWarn } from './console';
+import { trLog, trWarn } from './console';
 import { gameConfig } from './tap';
 
 export interface ChunkInfo { name: string; blocks: number; pack: 'idle' | 'basic' | 'full' }
@@ -41,10 +41,10 @@ export async function loadChunkCatalog(): Promise<ChunkInfo[]> {
     try {
       const r = await fetch(`/assets/data/chunks-${pack}.json`);
       if (r.ok) collect(await r.json(), 6, pack, out);
-    } catch (e) { sscWarn(`chunk catalog: ${pack} failed`, e); }
+    } catch (e) { trWarn(`chunk catalog: ${pack} failed`, e); }
   }
   catalog = [...out.values()];
-  sscLog(`chunk catalog: ${catalog.length} chunks`);
+  trLog(`chunk catalog: ${catalog.length} chunks`);
   return catalog;
 }
 
@@ -73,7 +73,7 @@ export async function forceChunks(names: string[], opts: { immediate?: boolean }
   cfg.chunk = list.join(',');
   cfg.route = '';
   if (opts.immediate) flushSequence();
-  sscLog(`track: forcing chunks [${cfg.chunk}]`);
+  trLog(`track: forcing chunks [${cfg.chunk}]`);
   return list;
 }
 
@@ -85,14 +85,14 @@ export function forceRoute(section: string, opts: { immediate?: boolean } = {}) 
   cfg.route = s;
   cfg.chunk = '';
   if (opts.immediate) flushSequence();
-  sscLog(`track: forcing route section ${s}`);
+  trLog(`track: forcing route section ${s}`);
 }
 
 /** Back to the normal random route. */
 export function clearForcing(opts: { immediate?: boolean } = {}) {
   const cfg = gameConfig();
   if (!cfg) return;
-  if (cfg.chunk || cfg.route) sscLog('track: forcing cleared');
+  if (cfg.chunk || cfg.route) trLog('track: forcing cleared');
   cfg.chunk = '';
   cfg.route = '';
   if (opts.immediate) flushSequence();

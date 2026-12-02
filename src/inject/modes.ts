@@ -12,7 +12,7 @@
  * off. Anything else turns the HUD badge red and flags the attempt.
  * The client always boots in valid mode.
  */
-import { sscLog } from './console';
+import { trLog } from './console';
 import { GameEvent, onGameEvent, runInfo } from './game-events';
 import { hookMethod } from './hooks';
 import { SeedController } from './seed';
@@ -58,7 +58,7 @@ export class Modes {
         if (cfg?.chunk && chunkData?.__name === this.settings.practiceChunk) {
           track.clearForcing();
           if (game.route) game.route.firstPassed = true; // skip the run-start section
-          sscLog('practice: chunk taken once, back to the normal route');
+          trLog('practice: chunk taken once, back to the normal route');
         }
       },
     }, 'modes:level.nextInSequence');
@@ -75,7 +75,7 @@ export class Modes {
         if (!q || i < 0) return;
         q.push(q.splice(i, 1)[0]);
         this.startOnPending = false;
-        sscLog(`practice: ${name} moved to the front of the track`);
+        trLog(`practice: ${name} moved to the front of the track`);
       },
     }, 'modes:level.placeChunks');
 
@@ -103,7 +103,7 @@ export class Modes {
     const now = this.check();
     if (runInfo.active && this.attempt.valid && !now.valid) {
       this.attempt = { valid: false, reasons: now.reasons };
-      sscLog(`attempt #${runInfo.attempt} flagged INVALID: ${now.reasons.join(', ')}`);
+      trLog(`attempt #${runInfo.attempt} flagged INVALID: ${now.reasons.join(', ')}`);
     }
     this.emit();
   }
@@ -121,17 +121,17 @@ export class Modes {
       } else {
         if (!s.practiceChunk) throw new Error('nenhum trecho escolhido');
         // forceChunks validates the name against the catalog (async); config is set when it resolves
-        void track.forceChunks([s.practiceChunk]).catch((e) => sscLog(`practice: ${e}`));
+        void track.forceChunks([s.practiceChunk]).catch((e) => trLog(`practice: ${e}`));
         if (s.practiceFixedVariations) this.seed.enable(s.seed); else this.seed.disable();
       }
-    } catch (e) { sscLog(`mode apply failed: ${e}`); }
+    } catch (e) { trLog(`mode apply failed: ${e}`); }
     saveSettings(s);
     this.emit();
   }
 
   setMode(m: Mode) {
     this.settings.mode = m;
-    sscLog(`mode -> ${m}`);
+    trLog(`mode -> ${m}`);
     this.apply();
   }
 
@@ -144,7 +144,7 @@ export class Modes {
       this.apply();
     }
     this.attempt = this.check();
-    sscLog(`attempt #${runInfo.attempt} ${this.attempt.valid ? 'VALID' : 'NOT VALID: ' + this.attempt.reasons.join(', ')}`);
+    trLog(`attempt #${runInfo.attempt} ${this.attempt.valid ? 'VALID' : 'NOT VALID: ' + this.attempt.reasons.join(', ')}`);
     this.emit();
   }
 

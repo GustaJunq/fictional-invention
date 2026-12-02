@@ -3,13 +3,13 @@
  * (see src/core/game-server.ts) and finds internal objects by *shape*, so
  * it keeps working when a new build renames the minified exports.
  */
-import { sscLog } from './console';
+import { trLog } from './console';
 
 type Thunks = Record<string, () => unknown>;
 const modules = new Map<string, Thunks>();
 
 export function installTapReceiver() {
-  (globalThis as any).__sscTap = (file: string, exportsObj: Thunks) => { modules.set(file, exportsObj); };
+  (globalThis as any).__thirdrailTap = (file: string, exportsObj: Thunks) => { modules.set(file, exportsObj); };
 }
 
 /** Returns the first exported value that satisfies `pred`. */
@@ -35,6 +35,6 @@ let config: any = null;
 export function gameConfig(): any {
   if (config) return config;
   const hit = findExport((v) => typeof v === 'object' && 'chunk' in v && 'route' in v && 'bundlesPath' in v && 'visibleMaxDistance' in v && typeof v.override === 'function');
-  if (hit) { config = hit.value; sscLog(`game config found at ${hit.where}`); }
+  if (hit) { config = hit.value; trLog(`game config found at ${hit.where}`); }
   return config;
 }

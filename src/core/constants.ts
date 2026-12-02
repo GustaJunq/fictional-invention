@@ -38,10 +38,10 @@ export const KNOWN_THEMES = [
 
 /** Project root = two levels above dist/<x>/file.js or src/<x>/file.ts. */
 export function projectRoot(): string {
-  if (process.env.SSC_ROOT) return process.env.SSC_ROOT;
+  if (process.env.THIRDRAIL_ROOT) return process.env.THIRDRAIL_ROOT;
   return path.resolve(__dirname, '..', '..');
 }
 
 export function cacheDir(): string {
-  return process.env.SSC_CACHE_DIR || path.join(projectRoot(), 'cache');
+  return process.env.THIRDRAIL_CACHE_DIR || path.join(projectRoot(), 'cache');
 }

@@ -2,7 +2,7 @@
  * Electron main process.
  *  - Chromium performance flags + uncapped frame rate
  *  - downloads the official build into ./cache on first run (progress window)
- *  - serves it through the privileged `ssc://game/` protocol
+ *  - serves it through the privileged `thirdrail://game/` protocol
  *  - blocks every outgoing http(s) request from the page (no ads, analytics,
  *    portal scripts, beacons); only the cached build + client script load
  */
@@ -13,7 +13,7 @@ import { createGameServer } from '../core/game-server';
 import { LiveSplitClient, liveSplitTarget } from './livesplit';
 
 const argv = process.argv;
-const flag = (name: string) => argv.includes(`--${name}`) || process.env[`SSC_${name.toUpperCase().replace(/-/g, '_')}`] === '1';
+const flag = (name: string) => argv.includes(`--${name}`) || process.env[`THIRDRAIL_${name.toUpperCase().replace(/-/g, '_')}`] === '1';
 
 // ---------- Chromium switches (must be set before 'ready') ----------
 const sw = (k: string, v?: string) => app.commandLine.appendSwitch(k, v);
@@ -37,16 +37,16 @@ const profileArg = argv.find((a) => a.startsWith('--profile='))?.split('=').slic
 if (profileArg) app.setPath('userData', path.resolve(profileArg));
 
 protocol.registerSchemesAsPrivileged([{
-  scheme: 'ssc',
+  scheme: 'thirdrail',
   privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true },
 }]);
 
 const LOADING_HTML = `data:text/html;charset=utf-8,${encodeURIComponent(`<!doctype html><html><body style="margin:0;background:#0b316b;color:#fff;font:16px system-ui;display:flex;align-items:center;justify-content:center;height:100vh">
-<div style="text-align:center"><h2>Subway Speedrun Client</h2><div id=s>Preparando build...</div></div></body></html>`)}`;
+<div style="text-align:center"><h2>ThirdRail</h2><div id=s>Preparando build...</div></div></body></html>`)}`;
 
 async function prepareBuild(win: BrowserWindow): Promise<BuildInfo> {
   const status = (t: string) => win.webContents.executeJavaScript(`document.getElementById('s').textContent=${JSON.stringify(t)}`).catch(() => {});
-  const versionId = argv.find((a) => a.startsWith('--version-id='))?.split('=')[1] || process.env.SSC_VERSION;
+  const versionId = argv.find((a) => a.startsWith('--version-id='))?.split('=')[1] || process.env.THIRDRAIL_VERSION;
   if (flag('offline')) {
     const cur = currentBuild();
     if (!cur) throw new Error('--offline mas não há build em ./cache');
@@ -64,7 +64,7 @@ async function main() {
 
   const sizeArg = argv.find((a) => a.startsWith('--window='))?.split('=')[1]?.split('x').map(Number);
   const win = new BrowserWindow({
-    width: sizeArg?.[0] || 1280, height: sizeArg?.[1] || 800, backgroundColor: '#0b316b', title: 'Subway Speedrun Client',
+    width: sizeArg?.[0] || 1280, height: sizeArg?.[1] || 800, backgroundColor: '#0b316b', title: 'ThirdRail',
     autoHideMenuBar: true, show: true,
     webPreferences: {
       contextIsolation: true, sandbox: true, nodeIntegration: false, backgroundThrottling: false, spellcheck: false,
@@ -76,21 +76,21 @@ async function main() {
   const lsTarget = liveSplitTarget(argv);
   const livesplit = lsTarget ? new LiveSplitClient(lsTarget.host, lsTarget.port) : null;
   let lsStatus: [string, string] = livesplit ? ['disconnected', `${lsTarget!.host}:${lsTarget!.port}`] : ['disabled', ''];
-  const pushStatus = () => { if (!win.isDestroyed()) win.webContents.send('ssc:livesplit-status', ...lsStatus); };
+  const pushStatus = () => { if (!win.isDestroyed()) win.webContents.send('thirdrail:livesplit-status', ...lsStatus); };
   if (livesplit) {
     livesplit.onStatus = (s, d) => { lsStatus = [s, d]; pushStatus(); };
     livesplit.start();
     app.on('before-quit', () => livesplit.stop());
   }
-  ipcMain.on('ssc:livesplit', (e, cmd: unknown) => {
+  ipcMain.on('thirdrail:livesplit', (e, cmd: unknown) => {
     if (e.sender !== win.webContents || typeof cmd !== 'string') return;
     livesplit?.send(cmd);
   });
   const fpsCapArg = Number(argv.find((a) => a.startsWith('--fps-cap='))?.split('=')[1] ?? 0);
-  ipcMain.on('ssc:launch-options', (e) => {
+  ipcMain.on('thirdrail:launch-options', (e) => {
     e.returnValue = { fpsCap: Number.isFinite(fpsCapArg) ? fpsCapArg : 0, testMode: flag('test-mode') };
   });
-  ipcMain.on('ssc:livesplit-status?', (e) => { if (e.sender === win.webContents) pushStatus(); });
+  ipcMain.on('thirdrail:livesplit-status?', (e) => { if (e.sender === win.webContents) pushStatus(); });
   await win.loadURL(LOADING_HTML);
 
   let build: BuildInfo;
@@ -104,7 +104,7 @@ async function main() {
 
   const server = createGameServer({ build, distDir: path.resolve(__dirname, '..') });
   const ses = session.defaultSession;
-  ses.protocol.handle('ssc', async (req) => {
+  ses.protocol.handle('thirdrail', async (req) => {
     const u = new URL(req.url);
     const r = await server.handle(u.pathname);
     return new Response(r.body as BodyInit, { status: r.status, headers: r.headers });
@@ -114,14 +114,14 @@ async function main() {
   const blocked = new Set<string>();
   ses.webRequest.onBeforeRequest((details, cb) => {
     const u = details.url;
-    if (/^(ssc|data|blob|devtools|chrome-extension):/.test(u)) return cb({});
+    if (/^(thirdrail|data|blob|devtools|chrome-extension):/.test(u)) return cb({});
     const host = (() => { try { return new URL(u).host; } catch { return u; } })();
     if (!blocked.has(host)) { blocked.add(host); console.log('[block]', host); }
     cb({ cancel: true });
   });
   ses.setPermissionRequestHandler((_wc, _perm, cb) => cb(false));
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-  win.webContents.on('will-navigate', (e, url) => { if (!url.startsWith('ssc://')) e.preventDefault(); });
+  win.webContents.on('will-navigate', (e, url) => { if (!url.startsWith('thirdrail://')) e.preventDefault(); });
 
   win.webContents.on('before-input-event', (e, input) => {
     if (input.type !== 'keyDown') return;
@@ -131,11 +131,11 @@ async function main() {
   win.webContents.on('console-message', (details) => {
     // Electron >= 35 passes a details object.
     const d = details as unknown as { message?: string; level?: string };
-    if (flag('verbose') || (d.message ?? '').startsWith('[ssc]')) console.log(`[page:${d.level ?? ''}]`, d.message);
+    if (flag('verbose') || (d.message ?? '').startsWith('[thirdrail]')) console.log(`[page:${d.level ?? ''}]`, d.message);
   });
 
-  await win.loadURL('ssc://game/index.html');
-  win.setTitle(`Subway Speedrun Client — build ${build.versionId.slice(0, 8)}`);
+  await win.loadURL('thirdrail://game/index.html');
+  win.setTitle(`ThirdRail — build ${build.versionId.slice(0, 8)}`);
 }
 
 app.on('window-all-closed', () => app.quit());

@@ -2,7 +2,7 @@
 import { ensureBuild, readMeta } from '../core/build-cache';
 
 (async () => {
-  const versionId = process.argv.find((a) => a.startsWith('--version='))?.split('=')[1] || process.env.SSC_VERSION;
+  const versionId = process.argv.find((a) => a.startsWith('--version='))?.split('=')[1] || process.env.THIRDRAIL_VERSION;
   let last = '';
   const info = await ensureBuild({
     versionId,

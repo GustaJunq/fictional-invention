@@ -31,7 +31,7 @@
  *    depend on the frame rate, so a stray extra draw can never shift later
  *    chunks.
  */
-import { sscLog } from './console';
+import { trLog } from './console';
 import { hookMethod } from './hooks';
 import { gameConfig } from './tap';
 
@@ -95,14 +95,14 @@ export function installSeed(game: any): SeedController {
     get active() { return active; },
     get seed() { return seed; },
     get draws() { return draws; },
-    enable(s: number) { seed = s >>> 0; active = true; ctl.reseed(); sscLog(`seed: enabled ${seed}`); },
-    disable() { if (active) sscLog('seed: disabled'); active = false; },
+    enable(s: number) { seed = s >>> 0; active = true; ctl.reseed(); trLog(`seed: enabled ${seed}`); },
+    disable() { if (active) trLog('seed: disabled'); active = false; },
     reseed() {
       prng = mulberry32(seed);
       calls[0] = calls[1] = 0;
       draws = 0;
       lastFired = new Map();
-      if (active) sscLog(`seed: reseeded ${seed}`);
+      if (active) trLog(`seed: reseeded ${seed}`);
     },
     drawsInCall: () => draws - callStartDraws,
   };

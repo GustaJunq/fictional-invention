@@ -64,9 +64,9 @@ export class LiveSplitClient {
   }
 }
 
-/** Parses "--livesplit=host:port", "--livesplit=off" or SSC_LIVESPLIT. */
+/** Parses "--livesplit=host:port", "--livesplit=off" or THIRDRAIL_LIVESPLIT. */
 export function liveSplitTarget(argv: string[]): { host: string; port: number } | null {
-  const raw = argv.find((a) => a.startsWith('--livesplit='))?.split('=')[1] ?? process.env.SSC_LIVESPLIT ?? '127.0.0.1:16834';
+  const raw = argv.find((a) => a.startsWith('--livesplit='))?.split('=')[1] ?? process.env.THIRDRAIL_LIVESPLIT ?? '127.0.0.1:16834';
   if (raw === 'off' || raw === '0') return null;
   const [host, port] = raw.includes(':') ? raw.split(':') : ['127.0.0.1', raw];
   return { host: host || '127.0.0.1', port: Number(port) || 16834 };

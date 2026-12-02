@@ -9,7 +9,7 @@
  *   stats.coins (accessor)     set: pickup (+1) / get: HUD reads     -> coin / coinRead
  * game.state values: 0 IDLE, 1 RUNNING, 2 PAUSED, 3 GAMEOVER.
  */
-import { sscLog } from './console';
+import { trLog } from './console';
 import { hookAccessor, hookMethod, installedHooks, whenGame } from './hooks';
 
 export const GameState = { IDLE: 0, RUNNING: 1, PAUSED: 2, GAMEOVER: 3 } as const;
@@ -30,7 +30,7 @@ type Listener = (e: GameEvent) => void;
 const listeners: Listener[] = [];
 export function onGameEvent(fn: Listener) { listeners.push(fn); }
 function emit(e: GameEvent) {
-  for (const l of listeners) { try { l(e); } catch (err) { sscLog('listener error', err); } }
+  for (const l of listeners) { try { l(e); } catch (err) { trLog('listener error', err); } }
 }
 
 /**
@@ -76,7 +76,7 @@ export async function installGameHooks(): Promise<any> {
     runInfo.coins = 0;
     runInfo.chunks = [];
     runInfo.prints = [];
-    sscLog(`hook run start #${runInfo.attempt} via ${via}`);
+    trLog(`hook run start #${runInfo.attempt} via ${via}`);
     emit({ type: 'runStart', via });
   };
 
@@ -89,17 +89,17 @@ export async function installGameHooks(): Promise<any> {
   hookMethod(game, 'run', {
     before: (self) => { if (!runInfo.active && self.state !== GameState.RUNNING) startAttempt('run'); },
   }, 'game.run');
-  hookMethod(game, 'runFromIntro', { after: () => { sscLog('hook run control (intro finished)'); emit({ type: 'control' }); } }, 'game.runFromIntro');
+  hookMethod(game, 'runFromIntro', { after: () => { trLog('hook run control (intro finished)'); emit({ type: 'control' }); } }, 'game.runFromIntro');
   hookMethod(game, 'idle', {
     after: () => {
       if (introDepth > 0) return; // runWithIntro calls idle() internally
-      if (runInfo.active) sscLog('hook idle (attempt closed)');
+      if (runInfo.active) trLog('hook idle (attempt closed)');
       runInfo.active = false;
       emit({ type: 'idle' });
     },
   }, 'game.idle');
   hookMethod(game, 'gameover', {
-    before: (self) => { if (self.state !== GameState.GAMEOVER) { sscLog(`hook death (coins=${runInfo.coins})`); emit({ type: 'death' }); } },
+    before: (self) => { if (self.state !== GameState.GAMEOVER) { trLog(`hook death (coins=${runInfo.coins})`); emit({ type: 'death' }); } },
   }, 'game.gameover');
   hookMethod(game, 'revive', { after: () => emit({ type: 'revive' }) }, 'game.revive');
 
@@ -108,13 +108,13 @@ export async function installGameHooks(): Promise<any> {
       if (typeof nv !== 'number' || typeof old !== 'number' || nv <= old) return;
       if (game.state !== GameState.RUNNING) return; // gameover screen conversions etc.
       runInfo.coins = nv;
-      sscLog(`hook coin pickup: ${old} -> ${nv}`);
+      trLog(`hook coin pickup: ${old} -> ${nv}`);
       emit({ type: 'coin', coins: nv, delta: nv - old });
     },
     get: (_self, v) => {
       if (v === runInfo.lastRead) return; // the HUD reads every frame; log changes only
       runInfo.lastRead = v;
-      sscLog(`hook coins read = ${v}`);
+      trLog(`hook coins read = ${v}`);
       emit({ type: 'coinRead', coins: v });
     },
   }, 'stats.coins');
@@ -134,7 +134,7 @@ export async function installGameHooks(): Promise<any> {
       runInfo.chunks.push(name);
       runInfo.prints.push(fp);
       if (runInfo.chunks.length > 300) { runInfo.chunks.shift(); runInfo.prints.shift(); }
-      sscLog(`hook chunk placed #${chunk.index}: ${name} @${chunk.start} ents=${fp.entities} fp=${fp.hash}${fp.draws >= 0 ? ` draws=${fp.draws}` : ''}`);
+      trLog(`hook chunk placed #${chunk.index}: ${name} @${chunk.start} ents=${fp.entities} fp=${fp.hash}${fp.draws >= 0 ? ` draws=${fp.draws}` : ''}`);
       emit({ type: 'chunk', name, index: chunk.index, start: chunk.start, fp });
     },
   }, 'level.placeNextChunk');
@@ -146,14 +146,14 @@ export async function installGameHooks(): Promise<any> {
     hookMethod(nav, 'gameover', {
       around: (orig, self) => {
         if (!skipSaveMe()) return orig();
-        sscLog('save-me skipped -> end of run');
+        trLog('save-me skipped -> end of run');
         emit({ type: 'saveMeSkipped' });
         return self.toGameover(false);
       },
     }, 'nav.gameover');
   }
 
-  sscLog('game hooks installed:', installedHooks().join(', '));
+  trLog('game hooks installed:', installedHooks().join(', '));
   emit({ type: 'ready' });
   return game;
 }
@@ -162,16 +162,16 @@ export async function installGameHooks(): Promise<any> {
  * Kills the hero through the game's own death path (player.die). If a
  * hoverboard is active the first call only breaks the board, so retry.
  */
-export function killHero(game: any, reason = 'ssc-coin') {
+export function killHero(game: any, reason = 'tr-coin') {
   const player = game?.hero?.player;
-  if (!player || typeof player.die !== 'function') { sscLog('autokill: player.die not found'); return; }
+  if (!player || typeof player.die !== 'function') { trLog('autokill: player.die not found'); return; }
   let tries = 0;
   const attempt = () => {
     if (player.dead || game.state !== GameState.RUNNING) return;
-    if (tries++ > 5) { sscLog('autokill: hero did not die after retries'); return; }
+    if (tries++ > 5) { trLog('autokill: hero did not die after retries'); return; }
     player.die(reason);
     setTimeout(attempt, 50);
   };
-  sscLog('autokill: killing hero (coin collected)');
+  trLog('autokill: killing hero (coin collected)');
   attempt();
 }

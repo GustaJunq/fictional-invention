@@ -12,6 +12,6 @@ const saved = {
   error: console.error.bind(console),
 };
 
-export const sscLog = (...a: unknown[]) => saved.log('[ssc]', ...a);
-export const sscWarn = (...a: unknown[]) => saved.warn('[ssc]', ...a);
+export const trLog = (...a: unknown[]) => saved.log('[thirdrail]', ...a);
+export const trWarn = (...a: unknown[]) => saved.warn('[thirdrail]', ...a);
 export const rawConsole = saved;

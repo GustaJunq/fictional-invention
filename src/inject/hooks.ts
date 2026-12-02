@@ -10,7 +10,7 @@
  * Every hook is reversible (unhook) and wrapped in try/catch so a broken hook
  * can never crash the game.
  */
-import { sscWarn } from './console';
+import { trWarn } from './console';
 
 type Fn = (...a: any[]) => any;
 
@@ -28,20 +28,20 @@ export interface MethodHook {
 const installed: { label: string; undo: () => void }[] = [];
 
 function safe(label: string, fn: () => void) {
-  try { fn(); } catch (e) { sscWarn(`hook ${label} threw`, e); }
+  try { fn(); } catch (e) { trWarn(`hook ${label} threw`, e); }
 }
 
 /** Wraps obj[name] (own or inherited). Returns false if it is not a function. */
 export function hookMethod(obj: any, name: string, h: MethodHook, label = name): boolean {
   const orig = obj?.[name];
-  if (typeof orig !== 'function') { sscWarn(`hook target missing: ${label}`); return false; }
+  if (typeof orig !== 'function') { trWarn(`hook target missing: ${label}`); return false; }
   const hadOwn = Object.prototype.hasOwnProperty.call(obj, name);
   const wrapped: Fn = function (this: any, ...args: any[]) {
     if (h.before) safe(label, () => h.before!(this, args));
     let ret: any;
     if (h.around) {
       try { ret = h.around((...a: any[]) => orig.apply(this, a), this, args); }
-      catch (e) { sscWarn(`hook ${label} (around) threw, calling original`, e); ret = orig.apply(this, args); }
+      catch (e) { trWarn(`hook ${label} (around) threw, calling original`, e); ret = orig.apply(this, args); }
     } else ret = orig.apply(this, args);
     if (h.after) safe(label, () => h.after!(this, args, ret));
     return ret;
@@ -61,7 +61,7 @@ export function hookAccessor(proto: any, prop: string, h: AccessorHook, label = 
   let owner = proto;
   let desc: PropertyDescriptor | undefined;
   while (owner && !(desc = Object.getOwnPropertyDescriptor(owner, prop))) owner = Object.getPrototypeOf(owner);
-  if (!desc || (!desc.get && !desc.set)) { sscWarn(`accessor target missing: ${label}`); return false; }
+  if (!desc || (!desc.get && !desc.set)) { trWarn(`accessor target missing: ${label}`); return false; }
   const { get, set } = desc;
   Object.defineProperty(owner, prop, {
     configurable: true,

@@ -163,4 +163,4 @@ em conta. Confiança: **Alta — validado**.
   `tutorial`, `debug`. Trapaças (`god`, `modCoins`…) **não** são usadas.
 - Beacons para `leveldata.poki.io` (ao carregar e no 1º game over): descartados pelo client.
 - O jogo escreve logs úteis (`[LevelSystem] …`, `[Chunk] Init: …`), mas o `console` está mudo; o client
-  registra os próprios eventos (`[ssc] hook …`) usando referências guardadas antes.
+  registra os próprios eventos (`[thirdrail] hook …`) usando referências guardadas antes.
