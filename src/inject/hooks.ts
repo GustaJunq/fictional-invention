@@ -17,6 +17,12 @@ type Fn = (...a: any[]) => any;
 export interface MethodHook {
   before?: (self: any, args: any[]) => void;
   after?: (self: any, args: any[], ret: any) => void;
+  /**
+   * Replaces the call. Receives the original (already bound to `self`).
+   * Only for behaviour changes explicitly wanted (e.g. skipping "Save me!").
+   * If it throws, the original is called instead.
+   */
+  around?: (orig: (...a: any[]) => any, self: any, args: any[]) => any;
 }
 
 const installed: { label: string; undo: () => void }[] = [];
@@ -32,7 +38,11 @@ export function hookMethod(obj: any, name: string, h: MethodHook, label = name):
   const hadOwn = Object.prototype.hasOwnProperty.call(obj, name);
   const wrapped: Fn = function (this: any, ...args: any[]) {
     if (h.before) safe(label, () => h.before!(this, args));
-    const ret = orig.apply(this, args);
+    let ret: any;
+    if (h.around) {
+      try { ret = h.around((...a: any[]) => orig.apply(this, a), this, args); }
+      catch (e) { sscWarn(`hook ${label} (around) threw, calling original`, e); ret = orig.apply(this, args); }
+    } else ret = orig.apply(this, args);
     if (h.after) safe(label, () => h.after!(this, args, ret));
     return ret;
   };

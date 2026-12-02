@@ -4,7 +4,9 @@
  * LiveSplit run rules.
  */
 import { sscLog } from './console'; // must be first: captures console before the game disables it
+import { installTapReceiver, gameConfig, tappedModules } from './tap';
 import { installBeaconFilter, installSdkStub } from './sdk-stub';
+import * as track from './track';
 import { loadSettings, saveSettings } from './settings';
 import { SpeedrunTimer } from './timer';
 import { Overlay } from './overlay';
@@ -12,6 +14,7 @@ import { installGameHooks, runInfo } from './game-events';
 import { installRunRules, liveSplitState } from './livesplit';
 import { installedHooks } from './hooks';
 
+installTapReceiver(); // must exist before the game modules evaluate
 installSdkStub((m) => sscLog(m));
 installBeaconFilter((m) => sscLog(m));
 
@@ -33,10 +36,12 @@ window.addEventListener('keydown', (e) => {
 
 installGameHooks().then((game) => {
   rules = installRunRules(game, settings, timer, overlay);
+  if (!gameConfig()) sscLog('WARNING: game config not found - track forcing unavailable');
+  track.loadChunkCatalog().catch(() => {});
 }).catch((e) => sscLog('hook install failed', e));
 
 const api = {
-  version: '0.2.0',
+  version: '0.3.0',
   settings,
   saveSettings: () => saveSettings(settings),
   timer,
@@ -44,6 +49,9 @@ const api = {
   runInfo,
   liveSplit: liveSplitState,
   hooks: installedHooks,
+  config: gameConfig,
+  tapped: tappedModules,
+  track,
   log: sscLog,
 };
 (window as unknown as { __ssc: typeof api }).__ssc = api;

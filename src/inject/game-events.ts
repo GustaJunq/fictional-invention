@@ -22,6 +22,8 @@ export type GameEvent =
   | { type: 'death' }
   | { type: 'revive' }
   | { type: 'coin'; coins: number; delta: number }
+  | { type: 'chunk'; name: string; index: number; start: number }
+  | { type: 'saveMeSkipped' }
   | { type: 'coinRead'; coins: number };
 
 type Listener = (e: GameEvent) => void;
@@ -31,7 +33,14 @@ function emit(e: GameEvent) {
   for (const l of listeners) { try { l(e); } catch (err) { sscLog('listener error', err); } }
 }
 
-export const runInfo = { attempt: 0, active: false, coins: 0, lastRead: -1 };
+export const runInfo = { attempt: 0, active: false, coins: 0, lastRead: -1, chunks: [] as string[] };
+
+/**
+ * Decides whether the "Save me!" offer is skipped after a death. When it
+ * returns true the game goes straight to the end-of-run screen.
+ */
+let skipSaveMe: () => boolean = () => false;
+export function setSaveMePolicy(fn: () => boolean) { skipSaveMe = fn; }
 
 export async function installGameHooks(): Promise<any> {
   const game = await whenGame();
@@ -41,6 +50,7 @@ export async function installGameHooks(): Promise<any> {
     runInfo.attempt++;
     runInfo.active = true;
     runInfo.coins = 0;
+    runInfo.chunks = [];
     sscLog(`hook run start #${runInfo.attempt} via ${via}`);
     emit({ type: 'runStart', via });
   };
@@ -83,6 +93,32 @@ export async function installGameHooks(): Promise<any> {
       emit({ type: 'coinRead', coins: v });
     },
   }, 'stats.coins');
+
+  // Track: every chunk actually placed in the world (name as resolved by the chunk library).
+  hookMethod(game.level, 'placeNextChunk', {
+    after: (_self, _args, chunk) => {
+      if (!chunk) return;
+      const name = chunk.node?.__name ?? chunk.name;
+      runInfo.chunks.push(name);
+      if (runInfo.chunks.length > 200) runInfo.chunks.shift();
+      sscLog(`hook chunk placed #${chunk.index}: ${name} @${chunk.start}`);
+      emit({ type: 'chunk', name, index: chunk.index, start: chunk.start });
+    },
+  }, 'level.placeNextChunk');
+
+  // End of run: the UI flow ("nav") opens "Save me!" ~0.75s after game over.
+  // The signal calls nav.gameover() by name, so an instance override is enough.
+  const nav = game.app?.nav;
+  if (nav) {
+    hookMethod(nav, 'gameover', {
+      around: (orig, self) => {
+        if (!skipSaveMe()) return orig();
+        sscLog('save-me skipped -> end of run');
+        emit({ type: 'saveMeSkipped' });
+        return self.toGameover(false);
+      },
+    }, 'nav.gameover');
+  }
 
   sscLog('game hooks installed:', installedHooks().join(', '));
   emit({ type: 'ready' });

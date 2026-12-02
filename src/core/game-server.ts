@@ -54,6 +54,29 @@ export function sanitizeIndexHtml(html: string): { html: string; removed: string
   return { html: out, removed };
 }
 
+/**
+ * "Module export tap": the only edit made to the game's JavaScript.
+ *
+ * ES module syntax cannot be obfuscated, so every chunk ends with a plain
+ * `export{local as name,...}` clause. We append one statement that hands those
+ * same bindings to the client (`globalThis.__sscTap`). Module code is
+ * untouched; this only makes internal objects reachable - in particular the
+ * game config singleton, whose `chunk` / `route` fields force track sections.
+ * The client finds objects by shape, not by these minified names.
+ */
+export function tapModuleExports(file: string, src: string): string {
+  const m = src.match(/export\s*\{([^{}]*)\}\s*;?\s*(?:\/\/[^\n]*\s*)?$/);
+  if (!m) return src;
+  const pairs: string[] = [];
+  for (const part of m[1].split(',')) {
+    const p = part.trim().match(/^([\w$]+)(?:\s+as\s+([\w$]+))?$/);
+    if (!p) return src; // unexpected syntax: leave the module untouched
+    pairs.push(`${JSON.stringify(p[2] ?? p[1])}:()=>${p[1]}`);
+  }
+  // Getters (thunks) so live bindings are read at access time, never copied.
+  return `${src}\n;try{globalThis.__sscTap&&globalThis.__sscTap(${JSON.stringify(file)},{${pairs.join(',')}})}catch(e){}\n`;
+}
+
 export function createGameServer(opts: ServerOptions) {
   const lazy = opts.lazyFetch !== false;
   const inflight = new Map<string, Promise<string>>();
@@ -94,6 +117,9 @@ export function createGameServer(opts: ServerOptions) {
     if (rel === 'index.html') {
       const { html } = sanitizeIndexHtml(await fsp.readFile(file, 'utf8'));
       return { status: 200, headers, body: html };
+    }
+    if (ext === '.js' && rel.startsWith('assets/')) {
+      return { status: 200, headers, body: tapModuleExports(path.posix.basename(rel), await fsp.readFile(file, 'utf8')) };
     }
     return { status: 200, headers, body: await fsp.readFile(file) };
   }

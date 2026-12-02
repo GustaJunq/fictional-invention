@@ -1,6 +1,6 @@
 # PROGRESS — Subway Speedrun Client
 
-Última atualização: fase 1 concluída + integração LiveSplit (pedido do usuário durante a sessão).
+Última atualização: fase 2 concluída (RECON.md) + base do treino no coin via config nativo de pista + ajustes de LiveSplit/Save me.
 
 ## Descoberta importante (muda as fases 2 e 3)
 
@@ -17,7 +17,7 @@ Consequências:
   (vêm da string table em runtime) e o jogo expõe a instância em `window.game`.
   Os hooks envolvem métodos por nome — mais estável que offsets de WASM.
 - Só existe **um tema** nesta versão (Las Vegas), compilado no bundle; os outros mundos
-  dão 404 no CDN. Ver fase 4 (seletor de mapa).
+  dão 404 no CDN. **Seletor de mapa descartado** (decisão do usuário).
 
 ## Como rodar
 
@@ -26,6 +26,7 @@ npm install                 # instala Electron, TypeScript, esbuild, webcrack
 npm start                   # build + abre o client (baixa a build oficial na 1ª execução)
 npm run fetch-build         # só baixa/verifica a build em ./cache
 npm run validate            # validação headless (Playwright + Electron real)
+npm run recon               # localiza os alvos do RECON.md na build em cache
 npm run typecheck
 ```
 
@@ -71,8 +72,26 @@ O HUD mostra `LiveSplit: conectado/desconectado`; o client reconecta sozinho a c
   → `reset` + `starttimer`.
 - **Moeda coletada** (primeira da tentativa) → `pause` no LiveSplit + **autokill**: o herói morre pelo
   caminho de morte do próprio jogo (`hero.player.die`), com nova tentativa se um hoverboard absorver o golpe.
+- **Morte normal** → `pause` (`pauseOnDeath`, ligado por padrão; nunca manda `pause` duas vezes na mesma tentativa).
+- **"Save me!" bloqueado** após autokill e após **qualquer** morte no modo no-coin (`coinEndsRun`):
+  o jogo vai direto para a tela de fim da run (`nav.gameover` → `nav.toGameover`).
+  Fora do modo no-coin o "Save me!" aparece normalmente.
 - **F2** → `reset`.
-- Opções em `settings` (localStorage): `lsAutoReset`, `coinEndsRun`, `autokill`, `pauseOnDeath` (desligado).
+- Opções em `settings` (localStorage `ssc:settings:v2`): `lsAutoReset`, `coinEndsRun`, `autokill`, `pauseOnDeath`.
+
+### Fase 2 — Reconhecimento ✅
+- `RECON.md`: formato da build, estado da run, geração de pista, RNG, moedas, mapa — com local e confiança.
+- `npm run recon`: acha cada alvo por assinatura no código desofuscado (33/33 únicos nesta versão),
+  extrai catálogo de chunks e pool de seções → `cache/recon/<versão>/recon.json`.
+- Il2CppDumper/Inspector não se aplicam (não é Unity); substituídos por webcrack + assinaturas.
+
+### Pista forçada pelo config nativo (base do treino no coin) ✅
+- **Module export tap** (`src/core/game-server.ts`): única edição no JS do jogo — uma linha no fim de
+  cada módulo entrega os bindings do `export{…}` ao client. O config do jogo é achado pelo formato.
+- `src/inject/track.ts` (`window.__ssc.track`): `forceChunks([...])` edita `config.chunk`,
+  `forceRoute(seção)` edita `config.route`, `clearForcing()`, catálogo de 50 chunks lido dos mesmos
+  JSON que o jogo usa, validação de nomes (nome errado viraria chunk vazio no jogo).
+- Hook `level.placeNextChunk` registra cada trecho colocado (`runInfo.chunks`).
 
 ### Hooks (base da fase 3, adiantada pelo pedido do LiveSplit) ✅
 `src/inject/hooks.ts` (sistema genérico, reversível, à prova de exceção) e
@@ -82,22 +101,26 @@ O jogo desliga o `console` depois de carregar; o client guarda as referências a
 
 ## Validação (headless, Playwright + Electron real, `npm run validate`)
 
-Última execução: **todas as checagens passaram** (fase 1: 9/9, LiveSplit/hooks: 14/14).
+Última execução: **36/36** (fase 1: 9, LiveSplit/hooks: 14, pista forçada/mortes: 13).
 - jogo carrega, `window.game` em IDLE, sem erros de console nem de página
 - client injetado, SDK substituído, nenhum `<script>` de terceiros
 - FPS destravado: switches ativos (FPS medido em software GL varia muito; só informativo)
 - LiveSplit **falso** (servidor TCP no teste) recebe `reset`, `starttimer`, `pause`, `reset`
 - moeda **real** coletada por um bot de teste → hook dispara, `pause`, herói morto, HUD pausado
+- config alcançado pelo export tap; `chunk="default_epic"` → todos os trechos após o intro são `default_epic`
+- morte com 0 moedas no modo no-coin → `pause` + "Save me!" pulado (tela de fim aberta);
+  modo no-coin desligado → `pause` + "Save me!" aparece
 - screenshots e logs em `test-results/` (gitignored)
 
 Limitações da validação: WebGL por software (~7 fps com vsync); o LiveSplit real não foi testado aqui
 (não há Windows/LiveSplit no container), só o protocolo contra um servidor falso.
 
 ## O que falta
-- Fase 2: `RECON.md` completo (pista/chunks, RNG, moedas, mapas, estado) com nível de confiança.
-- Fase 3: hooks de leitura de seed/RNG; o resto já existe.
-- Fase 4: seed fixa, treino no coin (trecho escolhido, repetir, reset rápido), menu no overlay;
-  seletor de mapa provavelmente inviável (um único tema compilado).
+- Fase 3: o jogo não tem seed (só `Math.random`); falta o hook de RNG de geração (contador de
+  chamadas / estado do PRNG) — vem junto com a seed fixa. O resto da fase 3 já existe e está validado.
+- Fase 4: seed fixa (PRNG semeado só durante a geração de pista + teste de determinismo);
+  treino no coin em cima de `track` (começar num trecho, repetir trecho, reset rápido via `nav.toGame()`,
+  alerta visual já existe); menu no overlay (F1).
 
 ## Checklist para testar no seu PC
 (completo ao final; itens até agora)
@@ -107,4 +130,6 @@ Limitações da validação: WebGL por software (~7 fps com vsync); o LiveSplit 
 - [ ] Tocar em play → LiveSplit inicia junto.
 - [ ] Pegar uma moeda → LiveSplit pausa e o personagem morre na hora.
 - [ ] F2 → LiveSplit reseta.
+- [ ] Morrer sem moeda → LiveSplit pausa e vai direto para a tela de fim (sem "Save me!").
+- [ ] DevTools (F12): `await __ssc.track.forceChunks(['default_epic'])`, iniciar run → só esse trecho aparece.
 - [ ] Ver se o LiveSplit pede para salvar recordes ao receber `reset` (depende da versão/config dele).

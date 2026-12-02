@@ -13,7 +13,7 @@ export interface Settings {
   coinEndsRun: boolean;
   /** When a coin ends the attempt, kill the hero automatically. */
   autokill: boolean;
-  /** Also pause LiveSplit on a normal death (off by default). */
+  /** Also pause LiveSplit on a normal death. */
   pauseOnDeath: boolean;
   /** Active mode: normal | seed | coin-practice */
   mode: 'normal' | 'seed' | 'coin-practice';
@@ -32,7 +32,7 @@ export const DEFAULTS: Settings = {
   lsAutoReset: true,
   coinEndsRun: true,
   autokill: true,
-  pauseOnDeath: false,
+  pauseOnDeath: true,
   mode: 'normal',
   seed: 12345,
   practiceChunk: '',
@@ -40,7 +40,7 @@ export const DEFAULTS: Settings = {
   coinFlash: true,
 };
 
-const KEY = 'ssc:settings:v1';
+const KEY = 'ssc:settings:v2'; // v2: pauseOnDeath default changed
 
 export function loadSettings(): Settings {
   try {

@@ -4,11 +4,12 @@
  *
  *   run start (player taps play)  -> LiveSplit: reset (optional) + starttimer
  *   coin picked up                -> LiveSplit: pause  + autokill the hero
- *   death (optional)              -> LiveSplit: pause
+ *   death                         -> LiveSplit: pause (setting pauseOnDeath, default on)
  *   reset key                     -> LiveSplit: reset
+ *   after autokill, or any death in no-coin mode -> "Save me!" skipped, straight to end of run
  */
 import { sscLog } from './console';
-import { GameEvent, killHero, onGameEvent, runInfo } from './game-events';
+import { GameEvent, killHero, onGameEvent, runInfo, setSaveMePolicy } from './game-events';
 import { Overlay } from './overlay';
 import { Settings } from './settings';
 import { SpeedrunTimer } from './timer';
@@ -42,10 +43,18 @@ export function installRunRules(game: any, settings: Settings, timer: SpeedrunTi
   refreshStatus();
 
   let coinHandled = false;
+  let lsPaused = false;
+  let autokilled = false;
+  const pauseLs = () => { if (!lsPaused) { lsPaused = true; send('pause'); } timer.pause(); };
+  // No revive offer after an autokill, nor after any death while the no-coin rule is on.
+  setSaveMePolicy(() => autokilled || settings.coinEndsRun);
+
   onGameEvent((e: GameEvent) => {
     switch (e.type) {
       case 'runStart':
         coinHandled = false;
+        lsPaused = false;
+        autokilled = false;
         if (settings.lsAutoReset) send('reset');
         send('starttimer');
         timer.reset();
@@ -57,15 +66,14 @@ export function installRunRules(game: any, settings: Settings, timer: SpeedrunTi
         overlay.flash();
         if (coinHandled || !settings.coinEndsRun) break;
         coinHandled = true;
-        send('pause');
-        timer.pause();
-        if (settings.autokill) killHero(game);
+        pauseLs();
+        if (settings.autokill) { autokilled = true; killHero(game); }
         break;
       case 'coinRead':
         overlay.setCoins(`Moedas: ${e.coins}`);
         break;
       case 'death':
-        if (settings.pauseOnDeath && timer.state === 'running') { send('pause'); timer.pause(); }
+        if (settings.pauseOnDeath) pauseLs();
         break;
     }
   });

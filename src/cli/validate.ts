@@ -4,6 +4,7 @@
  *   npm run validate                    # all checks
  *   npm run validate -- --phase=1       # wrapper / overlay
  *   npm run validate -- --phase=ls      # hooks + LiveSplit rules (mock LiveSplit server)
+ *   npm run validate -- --phase=track   # native track forcing (config.chunk) + save-me skip
  *
  * On Linux without a display it re-executes itself under xvfb-run. WebGL then
  * runs on SwiftShader (--software-gl), so FPS numbers are not representative.
@@ -140,6 +141,21 @@ async function phase1() {
   } finally { await closeApp(un); }
 }
 
+/**
+ * Test profile only: mark the tutorial as done so runs are normal ones.
+ * The game computes tutorial.enabled at reset time, so persist + reload.
+ * (page.reload() never settles for custom schemes, like waitForURL.)
+ */
+async function skipTutorial(ctx: Ctx) {
+  const { page } = ctx;
+  await page.evaluate(() => { const u = (window as any).game.app.user; u.tutorial = true; u.save?.(); });
+  await page.waitForTimeout(500);
+  await page.evaluate(() => { (window as any).__beforeReload = true; setTimeout(() => location.reload(), 50); });
+  await page.waitForFunction(() => !(window as any).__beforeReload, undefined, { timeout: 60000, polling: 250 });
+  await waitGameIdle(ctx);
+  await page.waitForTimeout(1500);
+}
+
 // ---------------------------------------------------------------- hooks + LiveSplit
 async function mockLiveSplit() {
   const got: string[] = [];
@@ -186,15 +202,7 @@ async function phaseLiveSplit() {
     check('LS client connected to LiveSplit server', ls.connections() > 0);
     check('P3 hook logs coin value read', ctx.logs.some((l) => /\[ssc\] hook coins read = \d+/.test(l)));
 
-    // Test profile only: mark the tutorial as done so the run is a normal one.
-    // The game computes tutorial.enabled at reset time, so persist + reload.
-    await page.evaluate(() => { const u = (window as any).game.app.user; u.tutorial = true; u.save?.(); });
-    await page.waitForTimeout(500);
-    // (page.reload() never settles for custom schemes, like waitForURL)
-    await page.evaluate(() => { (window as any).__beforeReload = true; setTimeout(() => location.reload(), 50); });
-    await page.waitForFunction(() => !(window as any).__beforeReload, undefined, { timeout: 60000, polling: 250 });
-    await waitGameIdle(ctx);
-    await page.waitForTimeout(1500);
+    await skipTutorial(ctx);
     await page.mouse.click(640, 520); // "press to play"
     await page.waitForFunction(() => (window as any).game.state === 1, undefined, { timeout: 30000 });
     await sleep(500);
@@ -245,8 +253,106 @@ async function phaseLiveSplit() {
   }
 }
 
+// ---------------------------------------------------------------- track forcing (native config)
+async function phaseTrack() {
+  const ls = await mockLiveSplit();
+  const ctx = await launch(['--vsync', `--livesplit=127.0.0.1:${ls.port}`], 'profile-track');
+  try {
+    const { page } = ctx;
+    await waitGameIdle(ctx);
+    await skipTutorial(ctx);
+    const cfg = await page.evaluate(() => {
+      const c = (window as any).__ssc.config();
+      return c ? { chunk: c.chunk, route: c.route, tapped: (window as any).__ssc.tapped().length } : null;
+    });
+    check('P2 game config reached through export tap', !!cfg && cfg.chunk === '' && cfg.route === '', JSON.stringify(cfg));
+    const cat = await page.evaluate(async () => (await (window as any).__ssc.track.loadChunkCatalog()).length);
+    check('P2 chunk catalog built from game data', cat === 50, `${cat} chunks`);
+    const sections = await page.evaluate(() => (window as any).__ssc.track.sectionNames().length);
+    check('P2 route section pool readable', sections > 20, `${sections} sections`);
+    const bad = await page.evaluate(async () => {
+      try { await (window as any).__ssc.track.forceChunks(['does_not_exist']); return 'accepted'; } catch (e) { return String(e); }
+    });
+    check('Track: unknown chunk name rejected (game would place an empty chunk)', /unknown chunk/.test(bad), bad);
+
+    const FORCED = 'default_epic';
+    await page.evaluate(async (n) => (window as any).__ssc.track.forceChunks([n]), FORCED);
+    const set = await page.evaluate(() => (window as any).__ssc.config().chunk);
+    check('Track: config.chunk edited', set === FORCED, set);
+
+    await page.mouse.click(640, 520);
+    await page.waitForFunction(() => (window as any).game.state === 1, undefined, { timeout: 30000 });
+    // Let a few chunks get placed (the run starts with intro + 3 queued chunks).
+    await page.waitForFunction(() => (window as any).__ssc.runInfo.chunks.length >= 4, undefined, { timeout: 60000, polling: 300 }).catch(() => {});
+    const placed = await page.evaluate(() => ({
+      names: (window as any).__ssc.runInfo.chunks as string[],
+      lengths: (window as any).game.level.chunks.map((c: any) => [c.node?.__name, c.length]),
+    }));
+    const afterIntro = placed.names.filter((n) => n !== 'intro');
+    check('Track: every placed chunk after intro is the forced one', afterIntro.length >= 3 && afterIntro.every((n) => n === FORCED), JSON.stringify(placed.names));
+    check('Track: forced chunks are real (non-empty) chunks', placed.lengths.filter((l: any) => l[0] === FORCED).every((l: any) => l[1] > 0), JSON.stringify(placed.lengths));
+    await screenshot(ctx, 'track-forced-chunk.png');
+
+    // Deaths are triggered through the game's own death function (player.die,
+    // same path as a crash) so the coin count is guaranteed to be 0.
+    const dieNow = () => page.evaluate(() => (window as any).game.hero.player.die('validate'));
+    // UI panels share a base class whose open()/close() maintain `_opened`
+    // (`visible` is not usable: pixi containers default to visible=true).
+    const saveMeOpen = () => page.evaluate(() => (window as any).game.app.saveme?._opened === true);
+    const endOfRunOpen = () => page.evaluate(() => {
+      const a = (window as any).game.app;
+      return a.gameover?._opened === true || a.highScoreScreen?._opened === true;
+    });
+
+    // Case A - no-coin mode ON: normal death -> LiveSplit pause + "Save me!" skipped.
+    // Fresh run, normal route, killed as soon as the player has control (before any coin).
+    await page.evaluate(() => (window as any).__ssc.track.clearForcing());
+    if ((await page.evaluate(() => (window as any).game.state)) !== 3) {
+      await dieNow();
+      await page.waitForFunction(() => (window as any).game.state === 3, undefined, { timeout: 15000 });
+    }
+    await sleep(2000);
+    await page.evaluate(() => (window as any).game.app.nav.toGame());
+    await page.waitForFunction(() => (window as any).game.state === 1, undefined, { timeout: 30000 });
+    const nA = ls.got.length;
+    const coinsA = await page.evaluate(() => { const c = (window as any).__ssc.runInfo.coins; (window as any).game.hero.player.die('validate'); return c; });
+    await page.waitForFunction(() => (window as any).game.state === 3, undefined, { timeout: 15000 });
+    await sleep(2500); // nav opens "Save me!" ~0.75s after game over
+    check('Death A (no-coin mode, 0 coins): LS pause sent', coinsA === 0 && ls.got.slice(nA).includes('pause'), `coins=${coinsA} ls=${JSON.stringify(ls.got.slice(nA))}`);
+    const a = { log: ctx.logs.some((l) => /save-me skipped/.test(l)), saveMe: await saveMeOpen(), endOfRun: await endOfRunOpen() };
+    check('Death A: "Save me!" skipped -> end of run', a.log && !a.saveMe && a.endOfRun, JSON.stringify(a));
+    await screenshot(ctx, 'death-nocoin-end-of-run.png');
+
+    // Case B - no-coin mode OFF: LS still pauses on death (pauseOnDeath), "Save me!" shown as usual.
+    await page.evaluate(() => { (window as any).__ssc.settings.coinEndsRun = false; });
+    const skippedBefore = ctx.logs.filter((l) => /save-me skipped/.test(l)).length;
+    await page.evaluate(() => (window as any).game.app.nav.toGame());
+    await page.waitForFunction(() => (window as any).game.state === 1, undefined, { timeout: 30000 });
+    await sleep(1500);
+    const nB = ls.got.length;
+    await dieNow();
+    await page.waitForFunction(() => (window as any).game.state === 3, undefined, { timeout: 15000 });
+    await sleep(2500);
+    check('Death B (no-coin mode off): LS pause sent (pauseOnDeath)', ls.got.slice(nB).includes('pause'), JSON.stringify(ls.got.slice(nB)));
+    const skippedAfter = ctx.logs.filter((l) => /save-me skipped/.test(l)).length;
+    const b = { skippedLogs: skippedAfter - skippedBefore, saveMe: await saveMeOpen() };
+    check('Death B: "Save me!" NOT skipped outside no-coin mode', b.skippedLogs === 0 && b.saveMe, JSON.stringify(b));
+    await screenshot(ctx, 'death-normal-saveme.png');
+    await page.evaluate(() => { (window as any).__ssc.settings.coinEndsRun = true; });
+
+    await page.evaluate(() => (window as any).__ssc.track.clearForcing());
+    const cleared = await page.evaluate(() => (window as any).__ssc.config().chunk);
+    check('Track: forcing cleared (config back to default)', cleared === '', JSON.stringify(cleared));
+    check('Track: no console errors / page errors', ctx.errors.length === 0, ctx.errors.slice(0, 5).join(' | '));
+  } finally {
+    saveLogs(ctx, 'console-track.log');
+    await closeApp(ctx);
+    ls.close();
+  }
+}
+
 (async () => {
-  const phases: [string, () => Promise<void>][] = [['1', phase1], ['ls', phaseLiveSplit]];
+  const phases: [string, () => Promise<void>][] = [['1', phase1], ['ls', phaseLiveSplit], ['track', phaseTrack]];
   for (const [name, fn] of phases) {
     if (!wants(name)) continue;
     try { await fn(); } catch (e) { check(`phase ${name} crashed`, false, String(e)); }
