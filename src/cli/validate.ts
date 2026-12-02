@@ -5,6 +5,8 @@
  *   npm run validate -- --phase=1       # wrapper / overlay
  *   npm run validate -- --phase=ls      # hooks + LiveSplit rules (mock LiveSplit server)
  *   npm run validate -- --phase=track   # native track forcing (config.chunk) + save-me skip
+ *   npm run validate -- --phase=seed    # fixed seed: 3 runs (30 / 60 / uncapped fps) must match
+ *   npm run validate -- --phase=modes   # F1 menu, practice / seed / valid modes, quick reset, indicator
  *
  * On Linux without a display it re-executes itself under xvfb-run. WebGL then
  * runs on SwiftShader (--software-gl), so FPS numbers are not representative.
@@ -351,8 +353,234 @@ async function phaseTrack() {
   }
 }
 
+// ---------------------------------------------------------------- fixed seed determinism
+interface SeedRun { cap: number; seed: number | null; prints: any[]; fps: number; state: number; distance: number }
+
+/**
+ * One real run: given frame-rate cap, optional seed. Test-only setup: god mode,
+ * collisions/collection disabled (hero runs straight through), no-coin rule off,
+ * so many chunks get generated with no input. Small window = faster software GL.
+ */
+async function seedRun(cap: number, seedValue: number | null, minChunks: number): Promise<SeedRun> {
+  const ctx = await launch([`--window=480x320`, `--fps-cap=${cap}`], `profile-seed-${cap}-${seedValue ?? 'none'}`);
+  try {
+    const { page } = ctx;
+    await waitGameIdle(ctx);
+    await skipTutorial(ctx);
+    await page.evaluate((sv) => {
+      const ssc = (window as any).__ssc;
+      ssc.settings.coinEndsRun = false;
+      ssc.settings.autokill = false;
+      ssc.config().god = true;
+      // Isolate track generation from player interaction: the hero passes through
+      // obstacles and collects nothing (a pickup grabbed at one frame rate and missed
+      // at another, e.g. a jetpack, would legitimately change the following chunks).
+      (window as any).game.physics.resolveHit = () => {};
+      if (sv !== null) ssc.seed().enable(sv); else ssc.seed().disable();
+    }, seedValue);
+    await page.mouse.click(240, 210);
+    await page.waitForFunction(() => (window as any).game.state === 1, undefined, { timeout: 60000 });
+    const samples: number[] = [];
+    const t0 = Date.now();
+    while (Date.now() - t0 < 420000) {
+      await sleep(2000);
+      const st = await page.evaluate(() => ({ n: (window as any).__ssc.runInfo.prints.length, fps: (window as any).__ssc.overlay.fps, state: (window as any).game.state }));
+      samples.push(st.fps);
+      if (st.n >= minChunks || st.state === 3) break;
+    }
+    const out = await page.evaluate(() => ({
+      prints: (window as any).__ssc.runInfo.prints.map((p: any) => ({ ...p })),
+      state: (window as any).game.state,
+      distance: (window as any).game.stats.distance | 0,
+    }));
+    const fps = samples.length ? samples.reduce((a, b) => a + b, 0) / samples.length : 0;
+    saveLogs(ctx, `console-seed-${cap}-${seedValue ?? 'none'}.log`);
+    return { cap, seed: seedValue, fps, ...out };
+  } finally {
+    await closeApp(ctx);
+  }
+}
+
+function comparePrints(a: any[], b: any[], n: number): string | null {
+  for (let i = 0; i < n; i++) {
+    const x = a[i], y = b[i];
+    if (!x || !y) return `missing chunk #${i}`;
+    if (x.name !== y.name || x.start !== y.start || x.hash !== y.hash) {
+      return `chunk #${i}: ${x.name}@${x.start} fp=${x.hash} vs ${y.name}@${y.start} fp=${y.hash}`;
+    }
+  }
+  return null;
+}
+
+async function phaseSeed() {
+  const SEED = 424242;
+  const MIN = 14;
+  const runs: SeedRun[] = [];
+  for (const cap of [30, 60, 0]) {
+    const r = await seedRun(cap, SEED, MIN);
+    runs.push(r);
+    console.log(`  seed run cap=${cap || 'uncapped'}: ${r.prints.length} chunks, ~${r.fps.toFixed(1)} fps measured, distance ${r.distance}, state ${r.state}`);
+  }
+  fs.writeFileSync(path.join(outDir, 'seed-runs.json'), JSON.stringify(runs, null, 2));
+  const n = Math.min(...runs.map((r) => r.prints.length));
+  check('Seed: every run generated enough chunks to compare', n >= MIN, `min ${n} (need ${MIN})`);
+  const fpsList = runs.map((r) => r.fps.toFixed(1)).join(' / ');
+  check('Seed: runs had different frame rates', new Set(runs.map((r) => Math.round(r.fps / 3))).size >= 2, `measured ${fpsList} fps (caps 30 / 60 / uncapped)`);
+  const d1 = comparePrints(runs[0].prints, runs[1].prints, n);
+  const d2 = comparePrints(runs[0].prints, runs[2].prints, n);
+  check(`Seed: identical chunks + variations, cap 30 vs 60 (${n} chunks)`, d1 === null, d1 ?? '');
+  check(`Seed: identical chunks + variations, cap 30 vs uncapped (${n} chunks)`, d2 === null, d2 ?? '');
+  check('Seed: generation drew from the seeded RNG', runs[0].prints.some((p) => p.draws > 0), `draws: ${runs[0].prints.slice(0, 8).map((p) => p.draws).join(',')}`);
+
+  // Negative control: without a seed two runs must differ (proves the fingerprint is sensitive).
+  const c1 = await seedRun(0, null, MIN);
+  const c2 = await seedRun(0, null, MIN);
+  const nc = Math.min(c1.prints.length, c2.prints.length, MIN);
+  const dc = comparePrints(c1.prints, c2.prints, nc);
+  check('Seed control: two unseeded runs differ', dc !== null, dc ?? 'identical (fingerprint not sensitive?)');
+}
+
+// ---------------------------------------------------------------- modes + F1 menu (UI only, no DevTools)
+/*
+ * Playwright's selector actions (click, waitForSelector, selectOption) wait on
+ * actionability checks that never settle on ssc:// pages (same family of issue
+ * as waitForURL / reload). So the UI is driven with real mouse clicks at the
+ * element's on-screen position, and <select> changes like the browser does
+ * (focus by click, set value, dispatch "change").
+ */
+async function uiClick(page: Page, selector: string) {
+  const box = await page.evaluate((sel) => {
+    const el = document.querySelector(sel) as HTMLElement | null;
+    if (!el) return null;
+    el.scrollIntoView({ block: 'center' });
+    const r = el.getBoundingClientRect();
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2, w: r.width, h: r.height };
+  }, selector);
+  if (!box || !box.w || !box.h) throw new Error(`not visible: ${selector}`);
+  await page.mouse.click(box.x, box.y);
+  await sleep(250);
+}
+async function uiSelect(page: Page, selector: string, value: string) {
+  await uiClick(page, selector);
+  await page.keyboard.press('Escape').catch(() => {}); // close a native popup if one opened
+  const ok = await page.evaluate(([sel, v]) => {
+    const el = document.querySelector(sel) as HTMLSelectElement | null;
+    if (!el || ![...el.options].some((o) => o.value === v)) return false;
+    el.value = v;
+    el.dispatchEvent(new Event('change', { bubbles: true }));
+    return true;
+  }, [selector, value] as const);
+  if (!ok) throw new Error(`option ${value} not in ${selector}`);
+  await sleep(250);
+}
+const menuIsOpen = (page: Page) => page.evaluate(() => !!document.querySelector('#ssc-menu.open') && (window as any).__ssc.menu()?.open === true);
+async function toggleMenu(page: Page, want: boolean) {
+  await page.keyboard.press('F1');
+  await page.waitForFunction((w) => (window as any).__ssc.menu()?.open === w, want, { timeout: 5000, polling: 100 });
+}
+async function phaseModes() {
+  const ls = await mockLiveSplit();
+  const ctx = await launch(['--vsync', `--livesplit=127.0.0.1:${ls.port}`], 'profile-modes');
+  try {
+    const { page } = ctx;
+    await waitGameIdle(ctx);
+    await skipTutorial(ctx);
+    const badge = () => page.evaluate(() => ({ kind: document.getElementById('ssc-badge')?.className, text: document.getElementById('ssc-badge')?.textContent, frame: document.getElementById('ssc-frame')?.className, title: document.title }));
+    const cfgChunk = () => page.evaluate(() => (window as any).__ssc.config().chunk as string);
+    const st = () => page.evaluate(() => (window as any).game.state as number);
+    const placedAfterIntro = () => page.evaluate(() => ((window as any).__ssc.runInfo.chunks as string[]).filter((n) => n !== 'intro'));
+    const waitChunks = (n: number) => page.waitForFunction((k) => (window as any).__ssc.runInfo.chunks.filter((x: string) => x !== 'intro').length >= k, n, { timeout: 60000, polling: 300 });
+    const attempt = () => page.evaluate(() => (window as any).__ssc.runInfo.attempt as number);
+
+    let b = await badge();
+    check('Modes: boots in valid mode (green badge, no frame, title)', b.kind === 'valid' && b.frame === '' && /RUN VÁLIDA/.test(b.title), JSON.stringify(b));
+
+    // F1 opens the menu; pick "Treino no coin" and a chunk with the mouse/keyboard only.
+    await toggleMenu(page, true);
+    check('Menu: F1 opens the menu', await menuIsOpen(page));
+    await uiClick(page, '#ssc-menu .modes button[data-m="practice"]');
+    await uiSelect(page, '#ssc-chunk', 'default_tunnel');
+    await uiClick(page, '#ssc-menu input[name=ssc-rep][value="1"]');
+    await sleep(500);
+    check('Menu: practice chunk applied to the game config', (await cfgChunk()) === 'default_tunnel', await cfgChunk());
+    await page.keyboard.press('KeyR'); // inside the menu: must NOT reach the game / quick reset
+    await sleep(800);
+    check('Menu: keys pressed while open do not reach the game', (await st()) === 0 && (await attempt()) === 0, `state=${await st()} attempt=${await attempt()}`);
+    await screenshot(ctx, 'menu-practice.png');
+    await toggleMenu(page, false);
+    check('Menu: F1 closes the menu', !(await menuIsOpen(page)));
+    b = await badge();
+    check('Indicator: practice -> orange badge + frame + title', b.kind === 'practice' && b.frame === 'practice' && /TREINO/.test(b.title) && /default_tunnel/.test(b.text ?? ''), JSON.stringify(b));
+
+    // Quick reset key starts the practice run on the chosen chunk.
+    const lsBefore = ls.got.length;
+    await page.keyboard.press('KeyR');
+    await page.waitForFunction(() => (window as any).game.state === 1, undefined, { timeout: 30000 });
+    await waitChunks(3);
+    let placed = await placedAfterIntro();
+    check('Practice (repeat): every chunk is the chosen one', placed.length >= 3 && placed.every((n) => n === 'default_tunnel'), JSON.stringify(placed));
+    check('Practice: LiveSplit receives nothing', ls.got.length === lsBefore, JSON.stringify(ls.got.slice(lsBefore)));
+    await screenshot(ctx, 'practice-run.png');
+
+    // Quick reset in the middle of a run -> new attempt, same chunk.
+    const a1 = await attempt();
+    await page.keyboard.press('KeyR');
+    await page.waitForFunction((a) => (window as any).__ssc.runInfo.attempt > a && (window as any).game.state === 1, a1, { timeout: 30000 });
+    await waitChunks(3);
+    placed = await placedAfterIntro();
+    check('Quick reset mid-run: new attempt on the chosen chunk', placed.length >= 3 && placed.every((n) => n === 'default_tunnel'), `attempt ${a1}->${await attempt()} ${JSON.stringify(placed)}`);
+
+    // "Start on the chunk, then normal route".
+    await toggleMenu(page, true);
+    await uiClick(page, '#ssc-menu input[name=ssc-rep][value="0"]');
+    await toggleMenu(page, false);
+    await page.keyboard.press('KeyR');
+    await page.waitForFunction(() => (window as any).game.state === 1, undefined, { timeout: 30000 });
+    await waitChunks(3);
+    placed = await placedAfterIntro();
+    check('Practice (start on): first chunk is the chosen one, then the normal route', placed[0] === 'default_tunnel' && placed.slice(1).some((n) => n !== 'default_tunnel') && (await cfgChunk()) === '', JSON.stringify(placed));
+
+    // Seed mode from the menu.
+    await toggleMenu(page, true);
+    await uiClick(page, '#ssc-menu .modes button[data-m="seed"]');
+    await toggleMenu(page, false);
+    b = await badge();
+    const seedOn = await page.evaluate(() => (window as any).__ssc.seed().active);
+    check('Indicator: seed mode -> purple badge + frame, seed active', b.kind === 'seed' && b.frame === 'seed' && seedOn && (await cfgChunk()) === '', JSON.stringify(b));
+
+    // Back to a valid run: everything vanilla again, LiveSplit driven.
+    await toggleMenu(page, true);
+    await uiClick(page, '#ssc-menu .modes button[data-m="valid"]');
+    await toggleMenu(page, false);
+    const vanilla = await page.evaluate(() => ({ chunk: (window as any).__ssc.config().chunk, route: (window as any).__ssc.config().route, seed: (window as any).__ssc.seed().active }));
+    check('Valid mode: config and seed back to vanilla', vanilla.chunk === '' && vanilla.route === '' && !vanilla.seed, JSON.stringify(vanilla));
+    const n0 = ls.got.length;
+    await page.keyboard.press('KeyR');
+    await page.waitForFunction(() => (window as any).game.state === 1, undefined, { timeout: 30000 });
+    await sleep(500);
+    check('Valid run: LiveSplit gets reset + starttimer', ls.got.slice(n0).join(',') === 'reset,starttimer', JSON.stringify(ls.got.slice(n0)));
+    b = await badge();
+    check('Indicator: valid run -> green badge', b.kind === 'valid', JSON.stringify(b));
+
+    // Tampering during a valid run is detected (config edited behind the client's back).
+    await page.evaluate(() => { (window as any).__ssc.config().god = true; });
+    await sleep(1200);
+    b = await badge();
+    const att = await page.evaluate(() => (window as any).__ssc.modes().attempt);
+    const gate = await page.evaluate(() => (window as any).__ssc.modes().liveSplitAllowed());
+    check('Validity: altered config in valid mode -> red INVÁLIDA, attempt flagged, LiveSplit gated', b.kind === 'invalid' && /god/.test(b.text ?? '') && !att.valid && !gate, JSON.stringify({ b, att, gate }));
+    await screenshot(ctx, 'invalid-config.png');
+    await page.evaluate(() => { (window as any).__ssc.config().god = false; });
+    check('Modes: no console errors / page errors', ctx.errors.length === 0, ctx.errors.slice(0, 5).join(' | '));
+  } finally {
+    saveLogs(ctx, 'console-modes.log');
+    await closeApp(ctx);
+    ls.close();
+  }
+}
+
 (async () => {
-  const phases: [string, () => Promise<void>][] = [['1', phase1], ['ls', phaseLiveSplit], ['track', phaseTrack]];
+  const phases: [string, () => Promise<void>][] = [['1', phase1], ['ls', phaseLiveSplit], ['track', phaseTrack], ['seed', phaseSeed], ['modes', phaseModes]];
   for (const [name, fn] of phases) {
     if (!wants(name)) continue;
     try { await fn(); } catch (e) { check(`phase ${name} crashed`, false, String(e)); }

@@ -14,6 +14,17 @@ const CSS = `
 #ssc-timer.armed{color:#cfd8dc}#ssc-timer.running{color:#7CFC00}#ssc-timer.paused{color:#ffd54f}
 #ssc-coins{color:#ffd54f}
 #ssc-status{font-size:12px;opacity:.85}
+#ssc-badge{position:fixed;top:6px;left:50%;transform:translateX(-50%);z-index:2147483001;pointer-events:none;
+  font:800 13px/1.2 system-ui,Segoe UI,Roboto,sans-serif;color:#fff;padding:4px 12px;border-radius:14px;
+  text-shadow:0 1px 2px rgba(0,0,0,.6);white-space:nowrap;max-width:96vw;overflow:hidden;text-overflow:ellipsis}
+#ssc-badge.valid{background:rgba(46,125,50,.85);font-size:11px;padding:2px 9px}
+#ssc-badge.invalid{background:#c62828;font-size:15px}
+#ssc-badge.seed{background:#5e35b1;font-size:15px}
+#ssc-badge.practice{background:#ef6c00;font-size:15px}
+#ssc-frame{position:fixed;inset:0;z-index:2147482998;pointer-events:none;display:none}
+#ssc-frame.seed{display:block;box-shadow:inset 0 0 0 5px #7e57c2}
+#ssc-frame.practice{display:block;box-shadow:inset 0 0 0 5px #fb8c00}
+#ssc-frame.invalid{display:block;box-shadow:inset 0 0 0 5px #e53935}
 #ssc-flash{position:fixed;inset:0;z-index:2147482999;pointer-events:none;opacity:0;
   box-shadow:inset 0 0 0 6px #ffd54f, inset 0 0 60px rgba(255,213,79,.55);transition:opacity .18s ease-out}
 #ssc-flash.on{opacity:1;transition:none}
@@ -26,6 +37,9 @@ export class Overlay {
   private coinsEl: HTMLDivElement;
   private statusEl: HTMLDivElement;
   private flashEl: HTMLDivElement;
+  private badgeEl: HTMLDivElement;
+  private frameEl: HTMLDivElement;
+  private badge = { text: '', kind: 'valid' };
   private frames = 0;
   private fpsWindowStart = performance.now();
   fps = 0;
@@ -45,6 +59,10 @@ export class Overlay {
     this.statusEl = this.row('ssc-status');
     this.flashEl = document.createElement('div');
     this.flashEl.id = 'ssc-flash';
+    this.badgeEl = document.createElement('div');
+    this.badgeEl.id = 'ssc-badge';
+    this.frameEl = document.createElement('div');
+    this.frameEl.id = 'ssc-frame';
     this.style = style;
     this.ensureMounted();
     requestAnimationFrame(this.tick);
@@ -59,6 +77,8 @@ export class Overlay {
     if (!this.style.isConnected) (document.head || document.documentElement).appendChild(this.style);
     if (!this.root.isConnected) document.body.appendChild(this.root);
     if (!this.flashEl.isConnected) document.body.appendChild(this.flashEl);
+    if (!this.badgeEl.isConnected) document.body.appendChild(this.badgeEl);
+    if (!this.frameEl.isConnected) document.body.appendChild(this.frameEl);
   }
 
   private row(id: string): HTMLDivElement {
@@ -70,6 +90,20 @@ export class Overlay {
 
   setCoins(text: string) { this.coinText = text; }
   setStatus(text: string) { this.statusText = text; }
+
+  /**
+   * Mode indicator: small green "RUN VÁLIDA", or a large coloured badge plus a
+   * coloured frame around the window for anything that is not a valid run.
+   * The window title carries the mode too (visible in OBS window capture).
+   */
+  setBadge(text: string, kind: 'valid' | 'invalid' | 'seed' | 'practice') {
+    if (text === this.badge.text && kind === this.badge.kind) return;
+    this.badge = { text, kind };
+    this.badgeEl.textContent = text;
+    this.badgeEl.className = kind;
+    this.frameEl.className = kind === 'valid' ? '' : kind;
+    document.title = kind === 'valid' ? 'Subway Speedrun Client — RUN VÁLIDA' : `Subway Speedrun Client — [${text}]`;
+  }
 
   flash() {
     if (!this.settings.coinFlash) return;

@@ -62,8 +62,9 @@ async function main() {
   await app.whenReady();
   Menu.setApplicationMenu(null);
 
+  const sizeArg = argv.find((a) => a.startsWith('--window='))?.split('=')[1]?.split('x').map(Number);
   const win = new BrowserWindow({
-    width: 1280, height: 800, backgroundColor: '#0b316b', title: 'Subway Speedrun Client',
+    width: sizeArg?.[0] || 1280, height: sizeArg?.[1] || 800, backgroundColor: '#0b316b', title: 'Subway Speedrun Client',
     autoHideMenuBar: true, show: true,
     webPreferences: {
       contextIsolation: true, sandbox: true, nodeIntegration: false, backgroundThrottling: false, spellcheck: false,
@@ -84,6 +85,10 @@ async function main() {
   ipcMain.on('ssc:livesplit', (e, cmd: unknown) => {
     if (e.sender !== win.webContents || typeof cmd !== 'string') return;
     livesplit?.send(cmd);
+  });
+  const fpsCapArg = Number(argv.find((a) => a.startsWith('--fps-cap='))?.split('=')[1] ?? 0);
+  ipcMain.on('ssc:launch-options', (e) => {
+    e.returnValue = { fpsCap: Number.isFinite(fpsCapArg) ? fpsCapArg : 0, testMode: flag('test-mode') };
   });
   ipcMain.on('ssc:livesplit-status?', (e) => { if (e.sender === win.webContents) pushStatus(); });
   await win.loadURL(LOADING_HTML);

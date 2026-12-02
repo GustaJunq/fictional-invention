@@ -22,7 +22,7 @@ export type GameEvent =
   | { type: 'death' }
   | { type: 'revive' }
   | { type: 'coin'; coins: number; delta: number }
-  | { type: 'chunk'; name: string; index: number; start: number }
+  | { type: 'chunk'; name: string; index: number; start: number; fp: ChunkPrint }
   | { type: 'saveMeSkipped' }
   | { type: 'coinRead'; coins: number };
 
@@ -33,7 +33,31 @@ function emit(e: GameEvent) {
   for (const l of listeners) { try { l(e); } catch (err) { sscLog('listener error', err); } }
 }
 
-export const runInfo = { attempt: 0, active: false, coins: 0, lastRead: -1, chunks: [] as string[] };
+/**
+ * Fingerprint of one generated chunk: its name plus every level entity created
+ * while it was being placed (kind, position relative to the chunk, state).
+ * Two runs produced the same track iff their fingerprints match in order.
+ */
+export interface ChunkPrint { index: number; name: string; start: number; entities: number; hash: string; draws: number }
+
+function fnv1a(str: string): string {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 0x01000193); }
+  return (h >>> 0).toString(16).padStart(8, '0');
+}
+
+let drawsProbe: () => number = () => -1;
+/** Lets the seed module report how many RNG draws a generation call took. */
+export function setDrawsProbe(fn: () => number) { drawsProbe = fn; }
+
+function describeEntity(e: any, chunkZ: number): string {
+  const b = e.body;
+  const r = (v: unknown) => (typeof v === 'number' ? Math.round(v * 100) / 100 : '');
+  const kind = e.type ?? e.name ?? e.constructor?.name ?? '?';
+  return `${kind}@${r(b?.x ?? e.x)},${r(b?.y ?? e.y)},${r((b?.z ?? e.z ?? 0) - chunkZ)}:${e.active ? 1 : 0}`;
+}
+
+export const runInfo = { attempt: 0, active: false, coins: 0, lastRead: -1, chunks: [] as string[], prints: [] as ChunkPrint[] };
 
 /**
  * Decides whether the "Save me!" offer is skipped after a death. When it
@@ -51,6 +75,7 @@ export async function installGameHooks(): Promise<any> {
     runInfo.active = true;
     runInfo.coins = 0;
     runInfo.chunks = [];
+    runInfo.prints = [];
     sscLog(`hook run start #${runInfo.attempt} via ${via}`);
     emit({ type: 'runStart', via });
   };
@@ -94,15 +119,23 @@ export async function installGameHooks(): Promise<any> {
     },
   }, 'stats.coins');
 
-  // Track: every chunk actually placed in the world (name as resolved by the chunk library).
+  // Track: every chunk actually placed in the world (name as resolved by the chunk library),
+  // with a fingerprint of the entities it created (variations, obstacles, coins, pickups).
+  let before: Set<unknown> | null = null;
   hookMethod(game.level, 'placeNextChunk', {
-    after: (_self, _args, chunk) => {
+    before: (self) => { before = new Set(self.entities); },
+    after: (self, _args, chunk) => {
+      const prev = before; before = null;
       if (!chunk) return;
       const name = chunk.node?.__name ?? chunk.name;
+      const added = (self.entities as any[]).filter((e) => !prev?.has(e));
+      const desc = added.map((e) => describeEntity(e, chunk.z)).sort().join('|');
+      const fp: ChunkPrint = { index: chunk.index, name, start: chunk.start, entities: added.length, hash: fnv1a(`${name}#${chunk.start}#${desc}`), draws: drawsProbe() };
       runInfo.chunks.push(name);
-      if (runInfo.chunks.length > 200) runInfo.chunks.shift();
-      sscLog(`hook chunk placed #${chunk.index}: ${name} @${chunk.start}`);
-      emit({ type: 'chunk', name, index: chunk.index, start: chunk.start });
+      runInfo.prints.push(fp);
+      if (runInfo.chunks.length > 300) { runInfo.chunks.shift(); runInfo.prints.shift(); }
+      sscLog(`hook chunk placed #${chunk.index}: ${name} @${chunk.start} ents=${fp.entities} fp=${fp.hash}${fp.draws >= 0 ? ` draws=${fp.draws}` : ''}`);
+      emit({ type: 'chunk', name, index: chunk.index, start: chunk.start, fp });
     },
   }, 'level.placeNextChunk');
 

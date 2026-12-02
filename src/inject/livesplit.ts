@@ -20,9 +20,19 @@ interface NativeBridge {
 }
 const native = (): NativeBridge | undefined => (window as any).sscNative;
 
-export const liveSplitState = { status: 'unavailable', detail: '', sent: [] as string[] };
+export const liveSplitState = { status: 'unavailable', detail: '', sent: [] as string[], blocked: [] as string[] };
+
+/** Only valid runs reach LiveSplit (see modes.ts). */
+let gate: () => boolean = () => true;
+export function setLiveSplitGate(fn: () => boolean) { gate = fn; }
 
 function send(cmd: string) {
+  if (!gate()) {
+    liveSplitState.blocked.push(cmd);
+    if (liveSplitState.blocked.length > 50) liveSplitState.blocked.shift();
+    sscLog(`livesplit (blocked: not a valid run) ${cmd}`);
+    return;
+  }
   liveSplitState.sent.push(cmd);
   if (liveSplitState.sent.length > 50) liveSplitState.sent.shift();
   sscLog(`livesplit <- ${cmd}`);
@@ -37,10 +47,12 @@ export function installRunRules(game: any, settings: Settings, timer: SpeedrunTi
     refreshStatus();
   });
   const refreshStatus = () => {
-    const ls = native() ? `LiveSplit: ${liveSplitState.status === 'connected' ? 'conectado' : liveSplitState.status === 'disabled' ? 'desligado' : 'desconectado'}` : 'LiveSplit: indisponível (fora do Electron)';
+    let ls = native() ? `LiveSplit: ${liveSplitState.status === 'connected' ? 'conectado' : liveSplitState.status === 'disabled' ? 'desligado' : 'desconectado'}` : 'LiveSplit: indisponível (fora do Electron)';
+    if (!gate()) ls += ' · inativo (não é run válida)';
     overlay.setStatus(ls);
   };
   refreshStatus();
+  setInterval(refreshStatus, 500);
 
   let coinHandled = false;
   let lsPaused = false;

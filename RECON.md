@@ -119,10 +119,26 @@ Fora do pool: `default_start` (início da run), `default_fallback`, `tutorial`, 
 | `seed` do Perlin | é só ruído visual (index:2109), não afeta a pista | Alta |
 | Consumidores visuais | partículas, piscadas, efeitos também usam `Math.random` com frequência dependente de FPS | Alta |
 
-**Consequência para a seed fixa (fase 4)**: trocar `Math.random` por um PRNG semeado **só durante**
-as chamadas de geração (`placeNextChunk`, que cobre sequência, seção e montagem do chunk), mantendo o
-`Math.random` original para efeitos visuais. Assim a pista não depende do FPS. Confiança média até
-validar o determinismo (duas runs com a mesma seed → mesma lista de chunks e mesmas posições de moedas/obstáculos).
+**Seed fixa (fase 4) — implementada e validada** (`src/inject/seed.ts`). Entradas da geração
+que dependiam do frame e como cada uma foi neutralizada:
+
+| entrada | por que varia com o FPS | solução | confiança |
+|---|---|---|---|
+| `Math.random` | efeitos visuais consomem por frame | PRNG semeado **só** dentro de `level.nextInSequence` / `level.placeNextChunk` | **Alta — validado** |
+| dificuldade `stats.level = tempo/20s` | o tempo em que a geração dispara depende do frame | tempo virtual = tempo para chegar à distância do gatilho pela curva de velocidade do jogo (110→220 u/s em 180 s) | **Alta — validado** |
+| expiração de repetição (`builder.picked` × `stats.distance`) | distância lida no frame do gatilho | distância virtual = `nextPosition − visibleMaxDistance` | **Alta — validado** |
+| timers de power-up (mystery box 180 s, letras 20 s) | somam `deltaSecs` | timers virtuais pelo tempo virtual | Média (não exercitado em 14 chunks) |
+| **pool de objetos** (`game.pool`, `level.chunkPool`) | objeto reciclado × construído depende de quando o herói passou pelos antigos; o construtor sorteia visuais | construções usam o `Math.random` original | **Alta — validado** (era a causa da divergência) |
+| desvio residual | — | um fluxo de PRNG por chamada de geração (seed, tipo, nº da chamada) | **Alta — validado** |
+
+Resultado: 3 runs com a mesma seed a ~28 / ~58 / ~420 fps → mesmos 14 chunks, mesmas impressões
+digitais e o mesmo nº de sorteios por chunk; duas runs sem seed divergem no 1º chunk.
+Ressalva: trechos disparados pelo jogador (pouso do jetpack) dependem das ações do jogador.
+
+### Detalhe da fila inicial
+No início da run o jogo enfileira 3 chunks e `placeChunks()` os coloca **do fim para o começo**
+(o último enfileirado é o primeiro encontrado após o intro). O treino "começar no trecho" leva isso
+em conta. Confiança: **Alta — validado**.
 
 ## 5. Moedas
 

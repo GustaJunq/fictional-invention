@@ -15,12 +15,19 @@ export interface Settings {
   autokill: boolean;
   /** Also pause LiveSplit on a normal death. */
   pauseOnDeath: boolean;
-  /** Active mode: normal | seed | coin-practice */
-  mode: 'normal' | 'seed' | 'coin-practice';
+  /** Active mode (see modes.ts). Always reset to 'valid' at boot. */
+  mode: 'valid' | 'seed' | 'practice';
   seed: number;
   practiceChunk: string;
+  /** true: repeat the chunk forever; false: start on it, then the normal route. */
   practiceRepeat: boolean;
+  /** Practice with the seeded generation too (same variations every attempt). */
+  practiceFixedVariations: boolean;
+  /** KeyboardEvent.code that restarts the run immediately (quick reset). */
+  quickResetKey: string;
   coinFlash: boolean;
+  /** Frame-rate cap (0 = uncapped). */
+  fpsCap: number;
 }
 
 export const DEFAULTS: Settings = {
@@ -33,11 +40,14 @@ export const DEFAULTS: Settings = {
   coinEndsRun: true,
   autokill: true,
   pauseOnDeath: true,
-  mode: 'normal',
+  mode: 'valid',
   seed: 12345,
-  practiceChunk: '',
+  practiceChunk: 'default_epic',
   practiceRepeat: true,
+  practiceFixedVariations: false,
+  quickResetKey: 'KeyR',
   coinFlash: true,
+  fpsCap: 0,
 };
 
 const KEY = 'ssc:settings:v2'; // v2: pauseOnDeath default changed
