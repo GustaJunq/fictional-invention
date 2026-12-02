@@ -67,7 +67,7 @@ vcpkg_installed/
 Testing/
 .cache/
 
-# --- Subway speedrun client ---
+# --- ThirdRail ---
 # Game files are NEVER committed: downloaded at runtime into ./cache
 cache/
 node_modules/
