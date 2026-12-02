@@ -24,8 +24,37 @@ installTapReceiver(); // must exist before the game modules evaluate
 installSdkStub((m) => trLog(m));
 installBeaconFilter((m) => trLog(m));
 installFpsCap();
-const launch: { fpsCap: number; testMode: boolean } =
+export interface LaunchOptions {
+  fpsCap: number; testMode: boolean;
+  client?: { name: string; version: string };
+  game?: { versionId: string; codeHash: string; buildHash: string } | null;
+  integrity?: { ok: boolean; repaired: string[]; problems: string[]; codeHash: string; buildHash: string } | null;
+  recon?: { versionId: string; total: number; missing: string[]; ambiguous: string[] } | null;
+  newGameVersion?: boolean;
+}
+const launch: LaunchOptions =
   (window as any).thirdrailNative?.launchOptions?.() ?? { fpsCap: 0, testMode: false };
+
+/** Hooks every feature relies on (must all install on a compatible game version). */
+const EXPECTED_HOOKS = ['game.runWithIntro', 'game.run', 'game.runFromIntro', 'game.idle', 'game.gameover', 'game.revive',
+  'stats.coins', 'level.placeNextChunk', 'nav.gameover'];
+
+/** Overlay banner for a new / changed game version (static recon + runtime hooks + file integrity). */
+function healthCheck(): { level: 'warn' | 'info' | ''; text: string; problems: string[] } {
+  const problems: string[] = [];
+  const r = launch.recon;
+  if (r && (r.missing.length || r.ambiguous.length)) problems.push(`recon: ${[...r.missing, ...r.ambiguous].join(', ')} não encontrado(s)`);
+  const missingHooks = EXPECTED_HOOKS.filter((h) => !installedHooks().includes(h));
+  if (missingHooks.length) problems.push(`hooks: ${missingHooks.join(', ')}`);
+  if (!gameConfig()) problems.push('config do jogo inacessível');
+  if (launch.integrity && !launch.integrity.ok) problems.push(`arquivos do jogo: ${launch.integrity.problems.slice(0, 3).join('; ')}`);
+  const ver = (launch.game?.versionId ?? '').slice(0, 8);
+  if (problems.length) {
+    return { level: 'warn', problems, text: `${launch.newGameVersion ? `Versão nova do jogo (${ver}). ` : ''}Integração incompleta — ${problems.join(' · ')}. Modos e gravação podem não funcionar.` };
+  }
+  if (launch.newGameVersion) return { level: 'info', problems, text: `Versão nova do jogo detectada (${ver}): integração OK (${r ? `${r.total - r.missing.length}/${r.total}` : 'hooks'}).` };
+  return { level: '', problems, text: '' };
+}
 
 const settings = loadSettings();
 const timer = new SpeedrunTimer();
@@ -81,6 +110,9 @@ installGameHooks().then((game) => {
   modes.onChange(showBadge);
   showBadge();
   menu = new Menu(settings, modes, game, quickReset);
+  const h = healthCheck();
+  if (h.text) overlay.setWarning(h.text, h.level || 'warn');
+  trLog(`health: ${h.problems.length ? 'PROBLEMS ' + h.problems.join(' | ') : 'ok'}${launch.newGameVersion ? ' (new game version)' : ''}`);
   if (!gameConfig()) trLog('WARNING: game config not found - track forcing unavailable');
   track.loadChunkCatalog().catch(() => {});
 }).catch((e) => trLog('hook install failed', e));
@@ -104,6 +136,7 @@ const api = {
   fpsCap,
   setFpsCap,
   launch,
+  health: healthCheck,
   log: trLog,
 };
 (window as unknown as { __thirdrail: typeof api }).__thirdrail = api;

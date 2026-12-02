@@ -1,19 +1,36 @@
 /**
- * Electron main process.
+ * ThirdRail — Electron main process.
  *  - Chromium performance flags + uncapped frame rate
- *  - downloads the official build into ./cache on first run (progress window)
- *  - serves it through the privileged `thirdrail://game/` protocol
- *  - blocks every outgoing http(s) request from the page (no ads, analytics,
- *    portal scripts, beacons); only the cached build + client script load
+ *  - startup screen: resolves the live game version, downloads the official
+ *    build into the user's cache (never shipped in the installer), verifies
+ *    every file (size + SHA-256), repairs what is missing/modified and runs the
+ *    recon when a new game version shows up
+ *  - serves the build through the privileged `thirdrail://game/` protocol in an
+ *    isolated session where every outgoing http(s) request is blocked
+ *  - auto-update from GitHub Releases (installed app only)
  */
-import { app, BrowserWindow, ipcMain, Menu, protocol, session } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, Menu, net, protocol, session } from 'electron';
+import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { ensureBuild, currentBuild, BuildInfo } from '../core/build-cache';
+import { ensureBuild, currentBuild, BuildInfo, FetchLike, repairFiles, reconDir, deobfuscateBuild, DeobSandbox } from '../core/build-cache';
 import { createGameServer } from '../core/game-server';
+import { readManifest, verifyBuild, writeManifest, VerifyResult } from '../core/integrity';
+import { readRecon, reconSummary, runRecon } from '../core/recon';
 import { LiveSplitClient, liveSplitTarget } from './livesplit';
+import { installRunFiles } from './runs';
 
 const argv = process.argv;
 const flag = (name: string) => argv.includes(`--${name}`) || process.env[`THIRDRAIL_${name.toUpperCase().replace(/-/g, '_')}`] === '1';
+const arg = (name: string) => argv.find((a) => a.startsWith(`--${name}=`))?.split('=').slice(1).join('=');
+
+// ---------- paths (before anything reads them) ----------
+// Separate profile (save data, settings) - used by the validator so tests never touch the real save.
+const profileArg = arg('profile');
+if (profileArg) app.setPath('userData', path.resolve(profileArg));
+// Installed app: the game cache lives in the user's data folder (%APPDATA%\ThirdRail\game-cache).
+const cacheArg = arg('cache-dir');
+if (cacheArg) process.env.THIRDRAIL_CACHE_DIR = path.resolve(cacheArg);
+else if (app.isPackaged && !process.env.THIRDRAIL_CACHE_DIR) process.env.THIRDRAIL_CACHE_DIR = path.join(app.getPath('userData'), 'game-cache');
 
 // ---------- Chromium switches (must be set before 'ready') ----------
 const sw = (k: string, v?: string) => app.commandLine.appendSwitch(k, v);
@@ -32,41 +49,164 @@ sw('autoplay-policy', 'no-user-gesture-required');
 // Headless CI / machines without GPU: allow software WebGL (opt-in only).
 if (flag('software-gl')) { sw('use-angle', 'swiftshader'); sw('enable-unsafe-swiftshader'); sw('disable-gpu-watchdog'); }
 
-// Separate profile (save data, settings) - used by the validator so tests never touch the real save.
-const profileArg = argv.find((a) => a.startsWith('--profile='))?.split('=').slice(1).join('=');
-if (profileArg) app.setPath('userData', path.resolve(profileArg));
-
 protocol.registerSchemesAsPrivileged([{
   scheme: 'thirdrail',
   privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true },
 }]);
 
-const LOADING_HTML = `data:text/html;charset=utf-8,${encodeURIComponent(`<!doctype html><html><body style="margin:0;background:#0b316b;color:#fff;font:16px system-ui;display:flex;align-items:center;justify-content:center;height:100vh">
-<div style="text-align:center"><h2>ThirdRail</h2><div id=s>Preparando build...</div></div></body></html>`)}`;
+const GAME_PARTITION = 'persist:thirdrail';
+const statePath = () => path.join(app.getPath('userData'), 'thirdrail-state.json');
+function readState(): { lastGameVersion?: string } {
+  try { return JSON.parse(fs.readFileSync(statePath(), 'utf8')); } catch { return {}; }
+}
+function writeState(s: object) {
+  fs.mkdirSync(path.dirname(statePath()), { recursive: true });
+  fs.writeFileSync(statePath(), JSON.stringify(s, null, 2));
+}
 
-async function prepareBuild(win: BrowserWindow): Promise<BuildInfo> {
-  const status = (t: string) => win.webContents.executeJavaScript(`document.getElementById('s').textContent=${JSON.stringify(t)}`).catch(() => {});
-  const versionId = argv.find((a) => a.startsWith('--version-id='))?.split('=')[1] || process.env.THIRDRAIL_VERSION;
+/** Downloads use Chromium's network stack (system proxy, OS certificates), like a browser. */
+const netFetch: FetchLike = (url, init) => net.fetch(url, { headers: init?.headers, signal: init?.signal }) as any;
+
+/**
+ * Sandbox for the deobfuscator: the obfuscator's decoder runs in a hidden
+ * Chromium renderer with sandbox on, no Node, no preload and no network.
+ */
+let sandboxWin: BrowserWindow | null = null;
+const deobSandbox: DeobSandbox = async (code) => {
+  if (!sandboxWin || sandboxWin.isDestroyed()) {
+    const ses = session.fromPartition('thirdrail-deob-sandbox'); // in-memory
+    ses.webRequest.onBeforeRequest((_d, cb) => cb({ cancel: true }));
+    sandboxWin = new BrowserWindow({ show: false, webPreferences: { partition: 'thirdrail-deob-sandbox', sandbox: true, contextIsolation: true, nodeIntegration: false } });
+    await sandboxWin.loadURL('about:blank');
+  }
+  const w = sandboxWin;
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    return await Promise.race([
+      w.webContents.executeJavaScript(code, false),
+      new Promise((_r, rej) => { timer = setTimeout(() => { w.destroy(); rej(new Error('deobfuscator sandbox timeout')); }, 10000); }),
+    ]);
+  } finally { clearTimeout(timer); }
+};
+
+interface StartupResult {
+  build: BuildInfo;
+  integrity: { ok: boolean; repaired: string[]; problems: string[]; codeHash: string; buildHash: string };
+  recon: ReturnType<typeof reconSummary> | null;
+  newGameVersion: boolean;
+}
+
+type Progress = { step: string; state?: string; title?: string; detail?: string; ratio?: number | null; error?: string };
+
+async function startup(send: (p: Progress) => void): Promise<StartupResult> {
+  const versionId = arg('version-id') || process.env.THIRDRAIL_VERSION;
+  let build: BuildInfo;
+  // 1-2. version + download (skipped offline: last cached build)
   if (flag('offline')) {
     const cur = currentBuild();
-    if (!cur) throw new Error('--offline mas não há build em ./cache');
-    return cur;
+    if (!cur) throw new Error('Modo offline, mas ainda não há jogo baixado. Conecte-se à internet e tente de novo.');
+    build = cur;
+  } else {
+    send({ step: 'version', title: 'Consultando a versão atual do jogo…', ratio: null });
+    build = await ensureBuild({
+      versionId,
+      fetchImpl: netFetch,
+      sandbox: deobSandbox,
+      onProgress: (p) => {
+        if (p.phase === 'verifying') {
+          send({ step: 'verify', title: 'Verificando os arquivos baixados…', detail: p.total ? `${p.done}/${p.total} arquivos` : '', ratio: p.total ? p.done / p.total : null });
+        } else if (p.phase === 'assets') {
+          send({ step: 'download', title: 'Baixando o jogo da fonte oficial…', detail: `${p.done}/${p.total} arquivos · ${(p.bytes / 1e6).toFixed(1)} MB`, ratio: p.total ? p.done / p.total : null });
+        } else if (p.phase !== 'resolving version') {
+          send({ step: 'download', title: 'Baixando o jogo da fonte oficial…', detail: `preparando: ${p.phase}`, ratio: null });
+        }
+      },
+    });
   }
-  return ensureBuild({
-    versionId,
-    onProgress: (p) => status(p.total ? `Baixando build oficial: ${p.done}/${p.total} arquivos (${(p.bytes / 1e6).toFixed(1)} MB)` : `Baixando: ${p.phase}...`),
-  });
+
+  // 3. verification (+ repair from the official source)
+  send({ step: 'verify', title: 'Verificando os arquivos…', ratio: 0 });
+  if (!readManifest(build)) await writeManifest(build, (d, t) => send({ step: 'verify', detail: `${d}/${t} arquivos`, ratio: d / t }));
+  let v: VerifyResult = await verifyBuild(build, (d, t) => send({ step: 'verify', detail: `${d}/${t} arquivos`, ratio: d / t }));
+  let repaired: string[] = [];
+  if (!v.ok && v.manifest) {
+    const bad = [...v.missing, ...v.sizeMismatch, ...v.modified];
+    send({ step: 'verify', title: `Reparando ${bad.length} arquivo(s) a partir da fonte oficial…`, ratio: null });
+    const failed = flag('offline') ? bad : await repairFiles(build, bad, netFetch);
+    repaired = bad.filter((b) => !failed.includes(b));
+    v = await verifyBuild(build);
+  }
+  const problems = [...v.missing.map((f) => `faltando: ${f}`), ...v.sizeMismatch.map((f) => `tamanho: ${f}`), ...v.modified.map((f) => `modificado: ${f}`)];
+  const m = readManifest(build);
+
+  // 4. recon when the game version changed (or was never checked)
+  const state = readState();
+  const newGameVersion = !!state.lastGameVersion && state.lastGameVersion !== build.versionId;
+  let recon = readRecon(build.versionId);
+  if (!recon || state.lastGameVersion !== build.versionId) {
+    send({ step: 'recon', title: newGameVersion ? 'Versão nova do jogo: conferindo os pontos de integração…' : 'Conferindo os pontos de integração…', ratio: null });
+    try {
+      await deobfuscateBuild(build, deobSandbox); // no-op for files already done
+      recon = runRecon(build);
+    } catch (e) { console.warn('[recon] failed', e); }
+    sandboxWin?.destroy();
+  }
+  writeState({ ...state, lastGameVersion: build.versionId });
+  send({ step: 'ready', title: 'Pronto', ratio: 1 });
+  return {
+    build,
+    integrity: { ok: v.ok, repaired, problems, codeHash: v.codeHash, buildHash: m?.buildHash ?? '' },
+    recon: recon ? reconSummary(recon) : null,
+    newGameVersion,
+  };
+}
+
+function setupAutoUpdate(win: BrowserWindow) {
+  if (!app.isPackaged || flag('no-update')) { console.log('[update] disabled (dev build or --no-update)'); return; }
+  // require (not import()): electron-updater is CommonJS and exposes autoUpdater
+  // through a getter that Node's ESM/CJS interop does not see.
+  let autoUpdater: import('electron-updater').AppUpdater;
+  try {
+    autoUpdater = (require('electron-updater') as typeof import('electron-updater')).autoUpdater;
+  } catch (e) { console.log('[update] unavailable', e); return; }
+  {
+    const tag = (m: unknown) => `[update] ${typeof m === 'string' ? m : JSON.stringify(m)}`;
+    autoUpdater.logger = {
+      info: (m: unknown) => console.log(tag(m)), warn: (m: unknown) => console.log(tag(m)),
+      error: (m: unknown) => console.log(tag(m)), debug: () => {},
+    };
+    autoUpdater.autoDownload = true;
+    console.log(`[update] checking GitHub Releases (current ${app.getVersion()})`);
+    autoUpdater.on('error', (e) => console.log('[update] error', e?.message ?? e));
+    autoUpdater.on('update-not-available', (i) => console.log('[update] up to date', i?.version ?? ''));
+    autoUpdater.on('update-available', (i) => console.log('[update] available', i.version));
+    autoUpdater.on('update-downloaded', async (i) => {
+      const r = await dialog.showMessageBox(win, {
+        type: 'info', buttons: ['Reiniciar agora', 'Depois'], defaultId: 0, cancelId: 1,
+        title: 'ThirdRail', message: `ThirdRail ${i.version} foi baixado.`, detail: 'A atualização será instalada ao reiniciar.',
+      });
+      if (r.response === 0) autoUpdater.quitAndInstall();
+    });
+    autoUpdater.checkForUpdates()
+      .then((r) => { if (!r) console.log('[update] no check performed (updater inactive on this platform/package)'); })
+      .catch((e) => console.log('[update] check failed', e?.message ?? e));
+  }
 }
 
 async function main() {
   await app.whenReady();
   Menu.setApplicationMenu(null);
+  // Test environments behind an HTTPS proxy (the installed app just uses the system proxy).
+  if (process.env.HTTPS_PROXY && !app.isPackaged) await session.defaultSession.setProxy({ proxyRules: process.env.HTTPS_PROXY });
 
-  const sizeArg = argv.find((a) => a.startsWith('--window='))?.split('=')[1]?.split('x').map(Number);
+  const size = arg('window')?.split('x').map(Number);
+  const gameSes = session.fromPartition(GAME_PARTITION);
   const win = new BrowserWindow({
-    width: sizeArg?.[0] || 1280, height: sizeArg?.[1] || 800, backgroundColor: '#0b316b', title: 'ThirdRail',
+    width: size?.[0] || 1280, height: size?.[1] || 800, backgroundColor: '#0b111b', title: 'ThirdRail',
+    icon: path.join(__dirname, '..', '..', 'resources', 'icon.png'),
     autoHideMenuBar: true, show: true,
     webPreferences: {
+      partition: GAME_PARTITION,
       contextIsolation: true, sandbox: true, nodeIntegration: false, backgroundThrottling: false, spellcheck: false,
       preload: path.join(__dirname, 'preload.js'),
     },
@@ -86,56 +226,75 @@ async function main() {
     if (e.sender !== win.webContents || typeof cmd !== 'string') return;
     livesplit?.send(cmd);
   });
-  const fpsCapArg = Number(argv.find((a) => a.startsWith('--fps-cap='))?.split('=')[1] ?? 0);
-  ipcMain.on('thirdrail:launch-options', (e) => {
-    e.returnValue = { fpsCap: Number.isFinite(fpsCapArg) ? fpsCapArg : 0, testMode: flag('test-mode') };
-  });
   ipcMain.on('thirdrail:livesplit-status?', (e) => { if (e.sender === win.webContents) pushStatus(); });
-  await win.loadURL(LOADING_HTML);
 
-  let build: BuildInfo;
-  try {
-    build = await prepareBuild(win);
-  } catch (e) {
-    console.error(e);
-    await win.webContents.executeJavaScript(`document.getElementById('s').textContent=${JSON.stringify('Falha ao obter a build: ' + String(e))}`);
-    return;
-  }
-
-  const server = createGameServer({ build, distDir: path.resolve(__dirname, '..') });
-  const ses = session.defaultSession;
-  ses.protocol.handle('thirdrail', async (req) => {
-    const u = new URL(req.url);
-    const r = await server.handle(u.pathname);
-    return new Response(r.body as BodyInit, { status: r.status, headers: r.headers });
+  // ---------- startup screen ----------
+  let result: StartupResult | null = null;
+  const fpsCapArg = Number(arg('fps-cap') ?? 0);
+  ipcMain.on('thirdrail:launch-options', (e) => {
+    e.returnValue = {
+      fpsCap: Number.isFinite(fpsCapArg) ? fpsCapArg : 0,
+      testMode: flag('test-mode'),
+      client: { name: 'ThirdRail', version: app.getVersion() },
+      game: result ? { versionId: result.build.versionId, codeHash: result.integrity.codeHash, buildHash: result.integrity.buildHash } : null,
+      integrity: result?.integrity ?? null,
+      recon: result?.recon ?? null,
+      newGameVersion: result?.newGameVersion ?? false,
+    };
   });
+  let lastProgress: Progress = { step: 'version', title: 'Preparando…' };
+  const send = (p: Progress) => {
+    lastProgress = { ...lastProgress, ...p };
+    if (!win.isDestroyed()) win.webContents.send('thirdrail:firstrun', lastProgress);
+  };
+  ipcMain.on('thirdrail:firstrun-ready', () => send({ step: lastProgress.step }));
+  installRunFiles(win, () => result);
 
-  // Block everything that is not the local build (ads, analytics, beacons, portal).
+  // Block everything from the game session that is not the local build (ads, analytics, beacons, portal).
   const blocked = new Set<string>();
-  ses.webRequest.onBeforeRequest((details, cb) => {
+  gameSes.webRequest.onBeforeRequest((details, cb) => {
     const u = details.url;
-    if (/^(thirdrail|data|blob|devtools|chrome-extension):/.test(u)) return cb({});
+    if (/^(thirdrail|data|blob|devtools|chrome-extension|file):/.test(u)) return cb({});
     const host = (() => { try { return new URL(u).host; } catch { return u; } })();
     if (!blocked.has(host)) { blocked.add(host); console.log('[block]', host); }
     cb({ cancel: true });
   });
-  ses.setPermissionRequestHandler((_wc, _perm, cb) => cb(false));
+  gameSes.setPermissionRequestHandler((_wc, _perm, cb) => cb(false));
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-  win.webContents.on('will-navigate', (e, url) => { if (!url.startsWith('thirdrail://')) e.preventDefault(); });
-
+  win.webContents.on('will-navigate', (e, url) => { if (!/^(thirdrail|file):/.test(url)) e.preventDefault(); });
   win.webContents.on('before-input-event', (e, input) => {
     if (input.type !== 'keyDown') return;
     if (input.key === 'F11') { win.setFullScreen(!win.isFullScreen()); e.preventDefault(); }
     if (input.key === 'F12' || (input.control && input.shift && input.key.toLowerCase() === 'i')) { win.webContents.toggleDevTools(); e.preventDefault(); }
   });
   win.webContents.on('console-message', (details) => {
-    // Electron >= 35 passes a details object.
     const d = details as unknown as { message?: string; level?: string };
     if (flag('verbose') || (d.message ?? '').startsWith('[thirdrail]')) console.log(`[page:${d.level ?? ''}]`, d.message);
   });
 
-  await win.loadURL('thirdrail://game/index.html');
-  win.setTitle(`ThirdRail — build ${build.versionId.slice(0, 8)}`);
+  await win.loadFile(path.join(__dirname, '..', 'ui', 'firstrun.html'));
+  setupAutoUpdate(win);
+
+  const run = async () => {
+    try {
+      result = await startup(send);
+    } catch (e) {
+      console.error(e);
+      send({ step: lastProgress.step, state: 'fail', error: `Não foi possível preparar o jogo:\n${(e as Error)?.message ?? e}` });
+      return;
+    }
+    const server = createGameServer({ build: result.build, distDir: path.resolve(__dirname, '..'), fetchImpl: netFetch });
+    if (!gameSes.protocol.isProtocolHandled('thirdrail')) {
+      gameSes.protocol.handle('thirdrail', async (req) => {
+        const r = await server.handle(new URL(req.url).pathname);
+        return new Response(r.body as BodyInit, { status: r.status, headers: r.headers });
+      });
+    }
+    await win.loadURL('thirdrail://game/index.html');
+    win.setTitle(`ThirdRail ${app.getVersion()} — jogo ${result.build.versionId.slice(0, 8)}`);
+  };
+  ipcMain.on('thirdrail:firstrun-retry', () => { void run(); });
+  await run();
 }
 
 app.on('window-all-closed', () => app.quit());

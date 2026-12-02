@@ -21,6 +21,11 @@ const CSS = `
 #tr-badge.invalid{background:#c62828;font-size:15px}
 #tr-badge.seed{background:#5e35b1;font-size:15px}
 #tr-badge.practice{background:#ef6c00;font-size:15px}
+#tr-warn{position:fixed;top:34px;left:50%;transform:translateX(-50%);z-index:2147483001;pointer-events:none;display:none;
+  font:700 12px/1.35 system-ui,Segoe UI,Roboto,sans-serif;color:#fff;padding:6px 12px;border-radius:8px;max-width:min(760px,94vw);
+  text-align:center;box-shadow:0 2px 10px rgba(0,0,0,.4)}
+#tr-warn.warn{display:block;background:#b71c1c}
+#tr-warn.info{display:block;background:#1565c0}
 #tr-frame{position:fixed;inset:0;z-index:2147482998;pointer-events:none;display:none}
 #tr-frame.seed{display:block;box-shadow:inset 0 0 0 5px #7e57c2}
 #tr-frame.practice{display:block;box-shadow:inset 0 0 0 5px #fb8c00}
@@ -40,6 +45,8 @@ export class Overlay {
   private badgeEl: HTMLDivElement;
   private frameEl: HTMLDivElement;
   private badge = { text: '', kind: 'valid' };
+  private warnEl: HTMLDivElement;
+  private warnTimer = 0;
   private frames = 0;
   private fpsWindowStart = performance.now();
   fps = 0;
@@ -63,6 +70,8 @@ export class Overlay {
     this.badgeEl.id = 'tr-badge';
     this.frameEl = document.createElement('div');
     this.frameEl.id = 'tr-frame';
+    this.warnEl = document.createElement('div');
+    this.warnEl.id = 'tr-warn';
     this.style = style;
     this.ensureMounted();
     requestAnimationFrame(this.tick);
@@ -79,6 +88,7 @@ export class Overlay {
     if (!this.flashEl.isConnected) document.body.appendChild(this.flashEl);
     if (!this.badgeEl.isConnected) document.body.appendChild(this.badgeEl);
     if (!this.frameEl.isConnected) document.body.appendChild(this.frameEl);
+    if (!this.warnEl.isConnected) document.body.appendChild(this.warnEl);
   }
 
   private row(id: string): HTMLDivElement {
@@ -90,6 +100,17 @@ export class Overlay {
 
   setCoins(text: string) { this.coinText = text; }
   setStatus(text: string) { this.statusText = text; }
+
+  /**
+   * Health banner under the mode badge: 'warn' stays (integration problems),
+   * 'info' disappears after a few seconds.
+   */
+  setWarning(text: string, level: 'warn' | 'info' | '' = 'warn') {
+    clearTimeout(this.warnTimer);
+    this.warnEl.textContent = text;
+    this.warnEl.className = text ? level : '';
+    if (text && level === 'info') this.warnTimer = window.setTimeout(() => { this.warnEl.className = ''; }, 10000);
+  }
 
   /**
    * Mode indicator: small green "RUN VÁLIDA", or a large coloured badge plus a

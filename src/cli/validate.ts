@@ -7,6 +7,7 @@
  *   npm run validate -- --phase=track   # native track forcing (config.chunk) + save-me skip
  *   npm run validate -- --phase=seed    # fixed seed: 3 runs (30 / 60 / uncapped fps) must match
  *   npm run validate -- --phase=modes   # F1 menu, practice / seed / valid modes, quick reset, indicator
+ *   npm run validate -- --phase=dist    # packaged app: first run, verify/repair, recon warning
  *
  * On Linux without a display it re-executes itself under xvfb-run. WebGL then
  * runs on SwiftShader (--software-gl), so FPS numbers are not representative.
@@ -91,7 +92,7 @@ async function waitGameIdle(ctx: Ctx) {
 async function screenshot(ctx: Ctx, name: string) {
   fs.mkdirSync(outDir, { recursive: true });
   const b64 = await ctx.app.evaluate(async ({ BrowserWindow }) =>
-    (await BrowserWindow.getAllWindows()[0].webContents.capturePage()).toPNG().toString('base64'));
+    (await (BrowserWindow.getAllWindows().find((w) => w.isVisible()) ?? BrowserWindow.getAllWindows()[0]).webContents.capturePage()).toPNG().toString('base64'));
   fs.writeFileSync(path.join(outDir, name), Buffer.from(b64, 'base64'));
 }
 
@@ -579,8 +580,131 @@ async function phaseModes() {
   }
 }
 
+// ---------------------------------------------------------------- distribution (packaged app)
+/**
+ * Runs the PACKAGED app (electron-builder output, app.isPackaged = true) from a
+ * fresh user profile: first-run download into <profile>/game-cache, file
+ * verification + repair, recon on a new game version and its overlay warning.
+ * Needs `npx electron-builder --linux dir` (the Windows installer itself is built on
+ * a Windows runner, see .github/workflows/release.yml).
+ */
+async function launchPackaged(profile: string, extra: string[]): Promise<Ctx> {
+  const exe = path.join(root, 'release', 'linux-unpacked', 'thirdrail');
+  if (!fs.existsSync(exe)) throw new Error('packaged app missing: run `npx electron-builder --linux dir --publish never` first');
+  const args = ['--software-gl', '--vsync', `--profile=${profile}`, ...extra];
+  if (process.env.HTTPS_PROXY) args.push(`--proxy-server=${process.env.HTTPS_PROXY}`); // CI behind a proxy only
+  if (process.platform === 'linux' && process.getuid?.() === 0) args.unshift('--no-sandbox');
+  const app = await electron.launch({ executablePath: exe, args, env: { ...process.env, NODE_OPTIONS: '' }, timeout: 60000 });
+  const logs: string[] = [];
+  const errors: string[] = [];
+  app.process().stdout?.on('data', (d) => logs.push(`main: ${String(d).trim()}`));
+  app.process().stderr?.on('data', (d) => logs.push(`main-err: ${String(d).trim()}`));
+  const page = await app.firstWindow();
+  page.on('console', (m) => { logs.push(`${m.type()}: ${m.text()}`); if (m.type() === 'error' && !IGNORED_ERRORS.some((r) => r.test(m.text()))) errors.push(m.text()); });
+  page.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`));
+  return { app, page, logs, errors };
+}
+
+async function waitGamePage(ctx: Ctx, timeoutMs: number, onTick?: (st: any) => Promise<void>) {
+  const t0 = Date.now();
+  while (!ctx.app.windows()[0]?.url().startsWith('thirdrail://')) {
+    if (Date.now() - t0 > timeoutMs) throw new Error('game page never opened');
+    const st = await ctx.app.windows()[0]?.evaluate(() => (window as any).__firstRunState?.()).catch(() => null);
+    if (st?.error) throw new Error(`startup error: ${st.error}`);
+    if (onTick) await onTick(st);
+    await sleep(500);
+  }
+  ctx.page = ctx.app.windows()[0];
+  await waitGameIdle(ctx);
+}
+
+async function phaseDist() {
+  for (const d of ['win-unpacked', 'linux-unpacked']) {
+    const dir = path.join(root, 'release', d);
+    if (!fs.existsSync(dir)) continue;
+    // win-unpacked here comes from `--win dir` (the NSIS installer is built on a Windows runner)
+    const extra = d === 'win-unpacked' ? ['--no-update-config'] : [];
+    const r = spawnSync(process.execPath, [path.join(__dirname, 'check-package.js'), dir, ...extra], { encoding: 'utf8' });
+    check(`Dist: package ${d} has no game files + update config`, r.status === 0, r.stdout.split('\n').filter((l) => l.startsWith('FAIL')).join(' | '));
+  }
+  const profile = path.join(outDir, 'profile-dist');
+  fs.rmSync(profile, { recursive: true, force: true });
+  const cache = path.join(profile, 'game-cache');
+
+  // 1. first run from an empty profile
+  let ctx = await launchPackaged(profile, []);
+  const seen = new Set<string>();
+  let shot = false;
+  try {
+    await waitGamePage(ctx, 600000, async (st) => {
+      if (!st) return;
+      st.steps.forEach((c: string, i: number) => { if (c) seen.add(`${i}:${c}`); });
+      if (!shot && /arquivos ·/.test(st.detail)) { shot = true; await screenshot(ctx, 'dist-firstrun-download.png').catch(() => { shot = false; }); }
+    });
+    const lo = await ctx.page.evaluate(() => (window as any).__thirdrail.launch);
+    const builds = fs.existsSync(path.join(cache, 'builds')) ? fs.readdirSync(path.join(cache, 'builds')) : [];
+    check('Dist first run: game downloaded into the user profile cache', builds.length === 1 && fs.existsSync(path.join(cache, 'builds', builds[0], 'index.html')), cache);
+    check('Dist first run: startup screen showed download progress', shot && seen.has('1:active'), [...seen].join(','));
+    check('Dist first run: files verified (SHA-256 manifest, integrity ok)', !!lo.integrity?.ok && fs.existsSync(path.join(cache, 'builds', builds[0], '.integrity.json')) && /^[0-9a-f]{64}$/.test(lo.game?.codeHash ?? ''), JSON.stringify({ ok: lo.integrity?.ok, codeHash: lo.game?.codeHash?.slice(0, 12) }));
+    check('Dist first run: recon ran inside the packaged app (sandboxed deobfuscation)', lo.recon?.total === 33 && lo.recon.missing.length === 0 && lo.recon.ambiguous.length === 0, JSON.stringify(lo.recon));
+    check('Dist: client version reported from the package', lo.client?.name === 'ThirdRail' && /^\d+\.\d+\.\d+/.test(lo.client?.version ?? ''), JSON.stringify(lo.client));
+    await sleep(3000); // the update check runs in parallel with the startup
+    check('Dist: auto-update check ran without breaking the app (no release published yet)', ctx.logs.some((l) => /\[update\] checking GitHub Releases/.test(l)), ctx.logs.filter((l) => /\[update\]/.test(l)).slice(0, 3).join(' | '));
+    check('Dist first run: no console errors', ctx.errors.length === 0, ctx.errors.slice(0, 3).join(' | '));
+  } finally { saveLogs(ctx, 'console-dist-firstrun.log'); await closeApp(ctx); }
+
+  // 2. damaged / modified files are detected and repaired from the official source
+  const ver = fs.readdirSync(path.join(cache, 'builds'))[0];
+  const bdir = path.join(cache, 'builds', ver);
+  const js = fs.readdirSync(path.join(bdir, 'assets')).find((f) => f.startsWith('grind-'))!;
+  const asset = 'assets/animations-basic/catch.pk';
+  fs.appendFileSync(path.join(bdir, 'assets', js), '\n/* tampered */\n');
+  fs.truncateSync(path.join(bdir, asset), 100);
+  ctx = await launchPackaged(profile, []);
+  try {
+    await waitGamePage(ctx, 300000);
+    const lo = await ctx.page.evaluate(() => (window as any).__thirdrail.launch);
+    const rep: string[] = lo.integrity?.repaired ?? [];
+    check('Dist repair: modified JS + truncated asset detected and re-downloaded', rep.includes(`assets/${js}`) && rep.includes(asset) && lo.integrity.ok, JSON.stringify(lo.integrity));
+    check('Dist repair: files restored on disk', !fs.readFileSync(path.join(bdir, 'assets', js), 'utf8').includes('tampered') && fs.statSync(path.join(bdir, asset)).size > 100);
+  } finally { saveLogs(ctx, 'console-dist-repair.log'); await closeApp(ctx); }
+
+  // 3a. new game version, integration intact -> info banner
+  const statePath = path.join(profile, 'thirdrail-state.json');
+  fs.writeFileSync(statePath, JSON.stringify({ lastGameVersion: 'previous-version' }));
+  ctx = await launchPackaged(profile, ['--offline']);
+  try {
+    await waitGamePage(ctx, 300000);
+    await sleep(1000);
+    const w = await ctx.page.evaluate(() => ({ cls: document.getElementById('tr-warn')?.className, text: document.getElementById('tr-warn')?.textContent }));
+    check('Dist new version (intact): overlay says integration OK', w.cls === 'info' && /Versão nova do jogo detectada.*OK \(33\/33\)/.test(w.text ?? ''), JSON.stringify(w));
+  } finally { await closeApp(ctx); }
+
+  // 3b. new game version where a hook target disappeared -> warning names it
+  const fake = '00000000-0000-4000-8000-000000000000';
+  fs.cpSync(bdir, path.join(cache, 'builds', fake), { recursive: true });
+  fs.cpSync(path.join(cache, 'recon', ver, 'assets'), path.join(cache, 'recon', fake, 'assets'), { recursive: true });
+  const idx = fs.readdirSync(path.join(cache, 'recon', fake, 'assets')).find((f) => f.startsWith('index-'))!;
+  const ip = path.join(cache, 'recon', fake, 'assets', idx);
+  fs.writeFileSync(ip, fs.readFileSync(ip, 'utf8').replace('async toGameover(', 'async toGameoverRenamed('));
+  fs.writeFileSync(path.join(cache, 'current.json'), JSON.stringify({ versionId: fake }));
+  fs.writeFileSync(statePath, JSON.stringify({ lastGameVersion: ver }));
+  ctx = await launchPackaged(profile, ['--offline']);
+  try {
+    await waitGamePage(ctx, 300000);
+    await sleep(1000);
+    const w = await ctx.page.evaluate(() => ({ cls: document.getElementById('tr-warn')?.className, text: document.getElementById('tr-warn')?.textContent }));
+    check('Dist new version (broken): overlay warns and names the missing target', w.cls === 'warn' && /Versão nova do jogo/.test(w.text ?? '') && /nav-toGameover/.test(w.text ?? ''), JSON.stringify(w));
+    await screenshot(ctx, 'dist-recon-warning.png');
+  } finally {
+    saveLogs(ctx, 'console-dist-recon.log');
+    await closeApp(ctx);
+    fs.writeFileSync(path.join(cache, 'current.json'), JSON.stringify({ versionId: ver }));
+  }
+}
+
 (async () => {
-  const phases: [string, () => Promise<void>][] = [['1', phase1], ['ls', phaseLiveSplit], ['track', phaseTrack], ['seed', phaseSeed], ['modes', phaseModes]];
+  const phases: [string, () => Promise<void>][] = [['1', phase1], ['ls', phaseLiveSplit], ['track', phaseTrack], ['seed', phaseSeed], ['modes', phaseModes], ['dist', phaseDist]];
   for (const [name, fn] of phases) {
     if (!wants(name)) continue;
     try { await fn(); } catch (e) { check(`phase ${name} crashed`, false, String(e)); }

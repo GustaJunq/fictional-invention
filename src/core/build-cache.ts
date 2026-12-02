@@ -1,6 +1,7 @@
 /**
- * Downloads the official Subway Surfers Web build into ./cache and keeps a
- * small metadata file per version. Game files never leave ./cache (gitignored).
+ * Downloads the official game build (Poki CDN) into the cache and keeps a small
+ * metadata file per version. Game files never leave the cache: not committed,
+ * never packaged in the installer (installed app: <userData>/game-cache).
  *
  * Layout:
  *   cache/current.json                    -> { versionId, base, ... }
@@ -11,9 +12,11 @@ import * as fs from 'node:fs';
 import * as fsp from 'node:fs/promises';
 import * as path from 'node:path';
 import { CDN_HEADERS, GAME_ID, GDN_HOST, KNOWN_THEMES, POKI_GAMES_HOST, cacheDir } from './constants';
+import { readManifest, sha256File, writeManifest, hashesOf } from './integrity';
 
 export type FetchLike = (url: string, init?: { headers?: Record<string, string>; signal?: AbortSignal }) => Promise<{
   ok: boolean; status: number; arrayBuffer(): Promise<ArrayBuffer>; text(): Promise<string>;
+  headers?: { get(name: string): string | null };
 }>;
 
 export interface BuildInfo {
@@ -99,6 +102,10 @@ async function fetchToFile(fetchImpl: FetchLike, url: string, dest: string, trie
       if (r.status === 404) throw Object.assign(new Error(`404 ${url}`), { notFound: true });
       if (!r.ok) throw new Error(`${r.status} ${url}`);
       const buf = Buffer.from(await r.arrayBuffer());
+      // Truncated transfer check: Content-Length is the body size unless the CDN compressed it.
+      const len = r.headers?.get('content-length');
+      const enc = r.headers?.get('content-encoding');
+      if (len && !enc && Number(len) !== buf.length) throw new Error(`truncated ${url}: ${buf.length}/${len} bytes`);
       await fsp.mkdir(path.dirname(dest), { recursive: true });
       const tmp = `${dest}.part`;
       await fsp.writeFile(tmp, buf);
@@ -140,13 +147,20 @@ function htmlRefs(html: string): string[] {
 }
 
 /**
+ * Evaluates the obfuscator's string-decoder code and returns the decoded
+ * values. Node CLI: webcrack's default (isolated-vm). Electron: a hidden,
+ * sandboxed, offline Chromium renderer (isolated-vm has no Electron build).
+ */
+export type DeobSandbox = (code: string) => Promise<unknown>;
+
+/**
  * Dynamic imports are hidden behind the obfuscator's string array, so we run
  * the deobfuscator (webcrack) over each JS file to discover them. The output
- * is also kept in cache/recon/<version>/ for phase-2 reconnaissance.
+ * is also kept in cache/recon/<version>/ for the recon.
  */
-async function deobfuscate(code: string): Promise<string> {
+async function deobfuscate(code: string, sandbox?: DeobSandbox): Promise<string> {
   const { webcrack } = await import('webcrack');
-  const r = await webcrack(code, { unpack: false, deobfuscate: true, unminify: true, jsx: false, mangle: false });
+  const r = await webcrack(code, { unpack: false, deobfuscate: true, unminify: true, jsx: false, mangle: false, ...(sandbox ? { sandbox } : {}) });
   return r.code;
 }
 
@@ -168,6 +182,8 @@ export interface DownloadOptions {
   concurrency?: number;
   /** Also write deobfuscated JS into cache/recon (default true). */
   deob?: boolean;
+  /** Evaluator for the deobfuscator (required inside Electron). */
+  sandbox?: DeobSandbox;
 }
 
 /**
@@ -231,7 +247,7 @@ export async function ensureBuild(opts: DownloadOptions = {}): Promise<BuildInfo
         let deob: string;
         if (fs.existsSync(out)) deob = await fsp.readFile(out, 'utf8');
         else {
-          deob = await deobfuscate(src);
+          deob = await deobfuscate(src, opts.sandbox);
           await fsp.mkdir(path.dirname(out), { recursive: true });
           await fsp.writeFile(out, deob);
         }
@@ -275,6 +291,12 @@ export async function ensureBuild(opts: DownloadOptions = {}): Promise<BuildInfo
     if (done % 25 === 0 || done === list.length) progress({ done, total: list.length, bytes, file: rel, phase: 'assets' });
   });
 
+  // Verification: hash every file (size + SHA-256) into .integrity.json.
+  if (failed.length === 0) {
+    progress({ done: 0, total: 0, bytes, phase: 'verifying' });
+    await writeManifest(info, (d, t) => progress({ done: d, total: t, bytes, phase: 'verifying' }));
+  }
+
   const newMeta: BuildMeta = {
     versionId, base: info.base, downloadedAt: new Date().toISOString(),
     complete: failed.length === 0, themes,
@@ -299,4 +321,46 @@ export async function noteLazyFetch(info: BuildInfo, rel: string) {
     meta.lazyFetched.push(rel);
     await writeMeta(info, meta);
   }
+}
+
+/**
+ * Re-downloads the given files from the official source and updates their
+ * manifest entries. Returns the files that could not be fetched.
+ */
+export async function repairFiles(info: BuildInfo, rels: string[], fetchImpl: FetchLike = fetch as unknown as FetchLike): Promise<string[]> {
+  const failed: string[] = [];
+  const m = readManifest(info);
+  for (const rel of rels) {
+    const dest = path.join(info.dir, rel);
+    await fsp.rm(dest, { force: true });
+    try {
+      await fetchToFile(fetchImpl, info.base + rel, dest);
+      if (m) m.files[rel] = { size: (await fsp.stat(dest)).size, sha256: await sha256File(dest) };
+    } catch { failed.push(rel); }
+  }
+  if (m) {
+    Object.assign(m, hashesOf(m.files));
+    await fsp.writeFile(path.join(info.dir, '.integrity.json'), JSON.stringify(m));
+  }
+  log(`repaired ${rels.length - failed.length}/${rels.length} file(s)`);
+  return failed;
+}
+
+/**
+ * Deobfuscates every JS file of a cached build into cache/recon/<v>/ (used when
+ * the recon is needed but the build was downloaded without it).
+ */
+export async function deobfuscateBuild(info: BuildInfo, sandbox?: DeobSandbox): Promise<number> {
+  const assets = path.join(info.dir, 'assets');
+  let n = 0;
+  for (const f of await fsp.readdir(assets)) {
+    if (!f.endsWith('.js')) continue;
+    const out = path.join(reconDir(info.versionId), 'assets', f);
+    if (fs.existsSync(out)) continue;
+    const code = await deobfuscate(await fsp.readFile(path.join(assets, f), 'utf8'), sandbox);
+    await fsp.mkdir(path.dirname(out), { recursive: true });
+    await fsp.writeFile(out, code);
+    n++;
+  }
+  return n;
 }

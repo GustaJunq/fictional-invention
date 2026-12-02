@@ -1,7 +1,8 @@
 # PROGRESS — ThirdRail
 
-Última atualização: **fase 4 concluída** — seed fixa validada em 30/60/sem limite de FPS,
-treino no coin no menu F1, reset rápido, separação clara entre run válida e treino.
+Última atualização: **fase 5 concluída** — client renomeado para **ThirdRail**; instalador NSIS
+(gerado no CI Windows), primeira execução com download + verificação, auto-update via GitHub Releases,
+recon automático em versão nova do jogo com aviso no overlay.
 
 ## Descoberta importante (muda as fases 2 e 3)
 
@@ -28,6 +29,8 @@ npm run validate            # validação headless (Playwright + Electron real) 
 npm run validate -- --phase=modes   # só uma fase: 1 | ls | track | seed | modes
 npm run recon               # localiza os alvos do RECON.md na build em cache
 npm run typecheck
+npm run dist:win            # instalador NSIS (precisa de Windows, ou wine funcional)
+npm run check-package       # garante que o pacote não contém arquivos do jogo
 ```
 
 Flags do client (`npm start -- <flag>` ou `npx electron . <flag>`):
@@ -39,6 +42,8 @@ Flags do client (`npm start -- <flag>` ou `npx electron . <flag>`):
 | `--vsync` | mantém o limite de FPS / vsync do Chromium (padrão: destravado) |
 | `--window=LxA` | tamanho inicial da janela (ex.: `--window=1600x900`) |
 | `--offline` | não consulta a versão online; usa a build em cache |
+| `--cache-dir=<dir>` | pasta do cache do jogo (padrão instalado: `%APPDATA%\ThirdRail\game-cache`; dev: `./cache`) |
+| `--no-update` | não procura atualização do ThirdRail |
 | `--version-id=<uuid>` | fixa uma versão específica da build |
 | `--profile=<dir>` | perfil separado (save/config) — usado pelos testes |
 | `--software-gl` | WebGL por software (máquinas sem GPU / CI) |
@@ -121,6 +126,43 @@ O HUD mostra `LiveSplit: conectado/desconectado`; o client reconecta sozinho a c
 - **Reset rápido** (R): nova tentativa pelo fluxo do próprio jogo, reaplicando o modo.
 - **Seletor de mapa**: descartado.
 
+### Rename → ThirdRail ✅
+Pacote (`thirdrail`, productName `ThirdRail`), janela, overlay, menu, protocolo `thirdrail://`,
+API da página `__thirdrail`, logs `[thirdrail]`, IPC, variáveis `THIRDRAIL_*`, docs. O jogo só aparece
+na descrição ("client para o jogo").
+
+### Fase 5 — Distribuição (Windows) ✅ (com uma pendência de ambiente, ver abaixo)
+- **Ícone próprio** (`resources/icon.svg` → `icon.png` / `icon.ico` 16–256 px): três trilhos, o terceiro
+  eletrificado. Arte original, nada do jogo.
+- **electron-builder** (`package.json` → `build`): NSIS x64 com escolha de pasta, atalhos, ícones do
+  instalador/desinstalador; empacota só `dist/main`, `dist/inject`, `dist/ui` e o ícone.
+  `npm run check-package` falha se aparecer qualquer arquivo do jogo no pacote.
+- **Primeira execução** (`src/ui/firstrun.html` + `src/main/main.ts`): tela com etapas
+  (versão → download → verificação → recon), barra, arquivos/MB, erro + "Tentar de novo".
+  O jogo vai para `%APPDATA%\ThirdRail\game-cache` (nunca no instalador).
+- **Verificação** (`src/core/integrity.ts`): `Content-Length` em cada download; manifesto com tamanho +
+  SHA-256 de todos os arquivos; a cada início, checagem de tamanho de tudo + re-hash dos arquivos de
+  código; faltando/alterado → **reparo automático** baixando de novo da fonte oficial. `codeHash`
+  identifica a build exata do jogo (usado nos arquivos de run da fase 6).
+- **Downloads pela rede do Chromium** (`net.fetch`): proxy do sistema e certificados do SO, como um
+  navegador. O jogo roda numa sessão isolada (`persist:thirdrail`) com toda saída http(s) bloqueada.
+- **Desofuscação dentro do app**: o webcrack precisa avaliar o decodificador de strings do ofuscador;
+  o `isolated-vm` não tem build para Electron, então o app usa uma **janela Chromium oculta, com sandbox,
+  sem Node e sem rede** como avaliador.
+- **Recon automático**: quando a versão do jogo muda (ou não há recon), o app desofusca e roda o recon
+  (`src/core/recon.ts`). O overlay mostra uma faixa: vermelha se algum ponto de integração/hook não foi
+  achado (nomeando qual), azul por 10 s se está tudo OK ("integração OK (33/33)").
+- **Auto-update** (`electron-updater`, provider GitHub `GustaJunq/fictional-invention`): só no app
+  instalado; ao baixar, pergunta "Reiniciar agora / Depois".
+- **CI de release** (`.github/workflows/release.yml`): runner Windows → typecheck → build → instalador
+  NSIS → `check-package` → publica no GitHub Releases quando o push é uma tag `v*` (ex.: `v0.1.0`,
+  igual à `version` do package.json).
+
+**Pendência de ambiente (não do projeto):** o `.exe` final do instalador não pôde ser gerado neste
+container. O electron-builder executa o gerador do desinstalador NSIS via wine no Linux, e o wine dá
+*segmentation fault* em qualquer executável aqui (testado com `wine cmd /c echo`). O pacote do app
+(`release/win-unpacked`, com `ThirdRail.exe`) é gerado e verificado; o instalador sai no CI Windows.
+
 ## Validação (headless, Playwright + Electron real, `npm run validate`)
 
 Fases e o que cada uma prova:
@@ -137,6 +179,12 @@ Fases e o que cada uma prova:
   (inclusive no meio da run), repetir vs começar no trecho, selos/bordas/título, LiveSplit mudo fora
   da run válida, adulteração do config em run válida detectada.
 
+- **dist — app empacotado** (`app.isPackaged`): pacote sem arquivos do jogo; primeira execução com
+  perfil vazio baixa para `<perfil>/game-cache`, mostra o progresso, verifica (SHA-256) e abre o jogo;
+  recon 33/33 dentro do app; JS alterado + asset truncado → detectados e reparados; versão nova íntegra
+  → faixa azul; versão nova com ponto de integração quebrado → faixa vermelha nomeando o alvo;
+  checagem de update roda sem quebrar nada.
+
 Última execução completa: ver o fim deste arquivo ("Resultado da última validação").
 
 Limitações:
@@ -151,6 +199,18 @@ Limitações:
   o validador usa polling e cliques de mouse reais nas coordenadas dos elementos.
 
 ## Checklist para testar no seu PC
+
+Instalador e atualização (Fase 5)
+- [ ] Criar a tag `v0.1.0` e dar push → o workflow "Release (Windows)" gera `ThirdRail-Setup-0.1.0.exe`
+      e publica a release. (Ou rodar `npm run dist:win` num Windows.)
+- [ ] Instalar: ícone do ThirdRail no instalador, atalho na área de trabalho e no menu Iniciar, pasta escolhível.
+      O Windows SmartScreen deve avisar (instalador sem assinatura de código) — esperado.
+- [ ] 1ª execução: tela "Baixando o jogo da fonte oficial…" com progresso → verificação → jogo abre.
+      Conferir que o jogo ficou em `%APPDATA%\ThirdRail\game-cache` e que o instalador tem ~100 MB sem o jogo.
+- [ ] Fechar e abrir de novo: a tela passa rápido (só verificação) e o jogo abre.
+- [ ] Apagar/alterar um arquivo em `game-cache\builds\<versão>\assets` → ao abrir, é reparado sozinho.
+- [ ] Publicar `v0.1.1` (mudando a `version`) → o app instalado baixa e pergunta "Reiniciar agora".
+- [ ] Desinstalar: o ThirdRail sai; o cache do jogo em `%APPDATA%\ThirdRail` fica (apague à mão se quiser).
 
 Instalação e wrapper
 - [ ] `npm install && npm start`: a build baixa na 1ª execução (tela "Baixando build oficial…") e o jogo abre.

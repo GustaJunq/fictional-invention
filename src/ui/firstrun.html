@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src 'self' data:">
+<title>ThirdRail</title>
+<style>
+  html,body{margin:0;height:100%;background:#0b111b;color:#e3e9f0;font:15px/1.45 system-ui,Segoe UI,Roboto,sans-serif}
+  body{display:flex;align-items:center;justify-content:center}
+  .card{width:min(560px,92vw)}
+  h1{margin:0 0 4px;font-size:26px;letter-spacing:.5px}
+  h1 span{color:#ffb300}
+  .sub{color:#8fa1b5;margin-bottom:22px}
+  ol{list-style:none;padding:0;margin:0 0 18px}
+  li{padding:6px 0;color:#5d6f84;display:flex;gap:10px;align-items:baseline}
+  li .m{width:18px;text-align:center}
+  li.active{color:#e3e9f0}li.done{color:#7cb342}li.fail{color:#ef5350}
+  .bar{height:10px;background:#1b2635;border-radius:6px;overflow:hidden}
+  .bar div{height:100%;width:0;background:linear-gradient(90deg,#ffb300,#fff59d);transition:width .15s}
+  #detail{margin-top:8px;color:#8fa1b5;font-size:13px;min-height:18px}
+  #err{display:none;margin-top:16px;padding:10px 12px;border-radius:8px;background:#3b1517;color:#ffcdd2;font-size:13px;white-space:pre-wrap}
+  button{margin-top:12px;padding:9px 16px;border-radius:7px;border:1px solid #ffb300;background:#2b2210;color:#ffe082;font-weight:700;cursor:pointer;display:none}
+  .note{margin-top:22px;color:#5d6f84;font-size:12px}
+</style>
+</head>
+<body>
+<div class="card">
+  <h1>Third<span>Rail</span></h1>
+  <div class="sub" id="sub">Preparando o jogo…</div>
+  <ol id="steps">
+    <li data-s="version"><span class="m">·</span>Consultar a versão atual do jogo</li>
+    <li data-s="download"><span class="m">·</span>Baixar os arquivos da fonte oficial</li>
+    <li data-s="verify"><span class="m">·</span>Verificar os arquivos (tamanho e SHA-256)</li>
+    <li data-s="recon"><span class="m">·</span>Conferir os pontos de integração (versão nova do jogo)</li>
+  </ol>
+  <div class="bar"><div id="bar"></div></div>
+  <div id="detail"></div>
+  <div id="err"></div>
+  <button id="retry">Tentar de novo</button>
+  <div class="note">O ThirdRail não inclui arquivos do jogo: eles são baixados direto da fonte oficial
+    (CDN do Poki) para a pasta de dados do seu usuário e verificados a cada início.</div>
+</div>
+<script>
+  const order = ['version', 'download', 'verify', 'recon'];
+  const nat = window.thirdrailNative;
+  function setStep(step, state) {
+    const idx = order.indexOf(step);
+    document.querySelectorAll('#steps li').forEach((li, i) => {
+      const m = li.querySelector('.m');
+      li.className = '';
+      if (i < idx) { li.className = 'done'; m.textContent = '✓'; }
+      else if (i === idx) { li.className = state === 'fail' ? 'fail' : 'active'; m.textContent = state === 'fail' ? '✗' : '›'; }
+      else m.textContent = '·';
+    });
+  }
+  function onProgress(p) {
+    if (p.step) setStep(p.step, p.state);
+    if (p.title) document.getElementById('sub').textContent = p.title;
+    document.getElementById('detail').textContent = p.detail || '';
+    document.getElementById('bar').style.width = (p.ratio == null ? 0 : Math.max(0, Math.min(1, p.ratio)) * 100) + '%';
+    const err = document.getElementById('err');
+    const retry = document.getElementById('retry');
+    if (p.error) { err.style.display = 'block'; err.textContent = p.error; retry.style.display = 'inline-block'; }
+    else { err.style.display = 'none'; retry.style.display = 'none'; }
+    if (p.step === 'ready') order.forEach((s) => setStep('ready'));
+  }
+  if (nat && nat.firstRun) {
+    nat.firstRun.onProgress(onProgress);
+    document.getElementById('retry').addEventListener('click', () => nat.firstRun.retry());
+  }
+  window.__firstRunState = () => ({
+    steps: [...document.querySelectorAll('#steps li')].map((li) => li.className),
+    detail: document.getElementById('detail').textContent,
+    error: document.getElementById('err').style.display === 'block' ? document.getElementById('err').textContent : null,
+  });
+</script>
+</body>
+</html>

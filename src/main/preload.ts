@@ -7,8 +7,16 @@ import { contextBridge, ipcRenderer } from 'electron';
 const ALLOWED = new Set(['starttimer', 'startorsplit', 'split', 'pause', 'resume', 'reset', 'unsplit', 'skipsplit']);
 
 contextBridge.exposeInMainWorld('thirdrailNative', {
+  /** Startup / first-run screen. */
+  firstRun: {
+    onProgress(cb: (p: unknown) => void): void {
+      ipcRenderer.on('thirdrail:firstrun', (_e, p) => cb(p));
+      ipcRenderer.send('thirdrail:firstrun-ready');
+    },
+    retry(): void { ipcRenderer.send('thirdrail:firstrun-retry'); },
+  },
   /** Launch options from the command line (fps cap, test flags). Read once at boot. */
-  launchOptions(): { fpsCap: number; testMode: boolean } {
+  launchOptions(): Record<string, any> {
     return ipcRenderer.sendSync('thirdrail:launch-options');
   },
   livesplit(cmd: string): void {

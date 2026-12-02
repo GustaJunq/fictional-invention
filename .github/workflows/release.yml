@@ -1,0 +1,39 @@
+# Builds the ThirdRail Windows installer (NSIS) on a Windows runner and, for
+# version tags (v*), publishes it to GitHub Releases — the source the installed
+# app's auto-updater (electron-updater) checks. Game files are never packaged:
+# check-package fails the build if anything from the game shows up.
+name: Release (Windows)
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: node scripts/build.mjs
+      - name: Build installer (publish only for tags)
+        run: npx electron-builder --win nsis --x64 --publish ${{ startsWith(github.ref, 'refs/tags/v') && 'always' || 'never' }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Package must not contain game files
+        run: node dist/cli/check-package.js release/win-unpacked
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ThirdRail-installer
+          path: |
+            release/*.exe
+            release/*.blockmap
+            release/latest.yml

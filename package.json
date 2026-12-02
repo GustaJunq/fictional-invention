@@ -10,18 +10,85 @@
     "fetch-build": "node scripts/build.mjs && node dist/cli/fetch-build.js",
     "start": "node scripts/build.mjs && electron .",
     "recon": "node scripts/build.mjs && node dist/cli/recon.js",
-    "validate": "node scripts/build.mjs && node dist/cli/validate.js"
+    "validate": "node scripts/build.mjs && node dist/cli/validate.js",
+    "dist:win": "node scripts/build.mjs && electron-builder --win nsis --x64 --publish never",
+    "release:win": "node scripts/build.mjs && electron-builder --win nsis --x64 --publish always",
+    "check-package": "node dist/cli/check-package.js"
   },
   "license": "UNLICENSED",
   "devDependencies": {
+    "@electron/asar": "^4.3.4",
     "@types/node": "^26.6.11",
     "electron": "^45.5.0",
+    "electron-builder": "^26.18.0",
     "esbuild": "^0.28.2",
     "playwright-core": "^1.63.0",
     "typescript": "^7.0.2"
   },
   "dependencies": {
+    "electron-updater": "^6.8.11",
     "webcrack": "^2.16.0"
   },
-  "productName": "ThirdRail"
+  "productName": "ThirdRail",
+  "author": {
+    "name": "ThirdRail"
+  },
+  "homepage": "https://github.com/GustaJunq/fictional-invention",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/GustaJunq/fictional-invention.git"
+  },
+  "build": {
+    "appId": "io.github.gustajunq.thirdrail",
+    "productName": "ThirdRail",
+    "copyright": "ThirdRail",
+    "directories": {
+      "output": "release",
+      "buildResources": "resources"
+    },
+    "files": [
+      "package.json",
+      "dist/main/**",
+      "dist/inject/**",
+      "dist/ui/**",
+      "resources/icon.png",
+      "!**/*.map",
+      "!node_modules/isolated-vm/**"
+    ],
+    "asar": true,
+    "npmRebuild": false,
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "resources/icon.ico",
+      "artifactName": "ThirdRail-Setup-${version}.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "ThirdRail",
+      "uninstallDisplayName": "ThirdRail",
+      "installerIcon": "resources/icon.ico",
+      "uninstallerIcon": "resources/icon.ico",
+      "installerHeaderIcon": "resources/icon.ico",
+      "deleteAppDataOnUninstall": false
+    },
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "GustaJunq",
+        "repo": "fictional-invention",
+        "releaseType": "release"
+      }
+    ]
+  }
 }
