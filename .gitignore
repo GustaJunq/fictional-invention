@@ -66,3 +66,11 @@ vcpkg_installed/
 # test output & cache
 Testing/
 .cache/
+
+# --- Subway speedrun client ---
+# Game files are NEVER committed: downloaded at runtime into ./cache
+cache/
+node_modules/
+dist/
+out/
+test-results/

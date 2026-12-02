@@ -1,0 +1,17 @@
+/**
+ * Preload (isolated world). Exposes a tiny, fixed bridge to the page:
+ * only whitelisted LiveSplit commands can be sent; nothing else from Node.
+ */
+import { contextBridge, ipcRenderer } from 'electron';
+
+const ALLOWED = new Set(['starttimer', 'startorsplit', 'split', 'pause', 'resume', 'reset', 'unsplit', 'skipsplit']);
+
+contextBridge.exposeInMainWorld('sscNative', {
+  livesplit(cmd: string): void {
+    if (typeof cmd === 'string' && ALLOWED.has(cmd)) ipcRenderer.send('ssc:livesplit', cmd);
+  },
+  onLiveSplitStatus(cb: (status: string, detail: string) => void): void {
+    ipcRenderer.on('ssc:livesplit-status', (_e, status: string, detail: string) => cb(status, detail));
+    ipcRenderer.send('ssc:livesplit-status?');
+  },
+});

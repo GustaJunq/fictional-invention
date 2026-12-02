@@ -1,0 +1,81 @@
+/**
+ * Run rules driving LiveSplit (through the Electron bridge) and the overlay
+ * timer, which mirrors LiveSplit so the HUD agrees with the splits window.
+ *
+ *   run start (player taps play)  -> LiveSplit: reset (optional) + starttimer
+ *   coin picked up                -> LiveSplit: pause  + autokill the hero
+ *   death (optional)              -> LiveSplit: pause
+ *   reset key                     -> LiveSplit: reset
+ */
+import { sscLog } from './console';
+import { GameEvent, killHero, onGameEvent, runInfo } from './game-events';
+import { Overlay } from './overlay';
+import { Settings } from './settings';
+import { SpeedrunTimer } from './timer';
+
+interface NativeBridge {
+  livesplit(cmd: string): void;
+  onLiveSplitStatus(cb: (status: string, detail: string) => void): void;
+}
+const native = (): NativeBridge | undefined => (window as any).sscNative;
+
+export const liveSplitState = { status: 'unavailable', detail: '', sent: [] as string[] };
+
+function send(cmd: string) {
+  liveSplitState.sent.push(cmd);
+  if (liveSplitState.sent.length > 50) liveSplitState.sent.shift();
+  sscLog(`livesplit <- ${cmd}`);
+  native()?.livesplit(cmd);
+}
+
+export function installRunRules(game: any, settings: Settings, timer: SpeedrunTimer, overlay: Overlay) {
+  native()?.onLiveSplitStatus((status, detail) => {
+    liveSplitState.status = status;
+    liveSplitState.detail = detail;
+    sscLog(`livesplit status: ${status} ${detail}`);
+    refreshStatus();
+  });
+  const refreshStatus = () => {
+    const ls = native() ? `LiveSplit: ${liveSplitState.status === 'connected' ? 'conectado' : liveSplitState.status === 'disabled' ? 'desligado' : 'desconectado'}` : 'LiveSplit: indisponível (fora do Electron)';
+    overlay.setStatus(ls);
+  };
+  refreshStatus();
+
+  let coinHandled = false;
+  onGameEvent((e: GameEvent) => {
+    switch (e.type) {
+      case 'runStart':
+        coinHandled = false;
+        if (settings.lsAutoReset) send('reset');
+        send('starttimer');
+        timer.reset();
+        timer.start('run start');
+        overlay.setCoins(`Moedas: 0`);
+        break;
+      case 'coin':
+        overlay.setCoins(`Moedas: ${e.coins}`);
+        overlay.flash();
+        if (coinHandled || !settings.coinEndsRun) break;
+        coinHandled = true;
+        send('pause');
+        timer.pause();
+        if (settings.autokill) killHero(game);
+        break;
+      case 'coinRead':
+        overlay.setCoins(`Moedas: ${e.coins}`);
+        break;
+      case 'death':
+        if (settings.pauseOnDeath && timer.state === 'running') { send('pause'); timer.pause(); }
+        break;
+    }
+  });
+
+  return {
+    /** Reset key: discard the attempt in LiveSplit and re-arm the HUD timer. */
+    reset() {
+      send('reset');
+      timer.reset();
+      runInfo.coins = 0;
+    },
+  };
+}
