@@ -19,6 +19,12 @@ contextBridge.exposeInMainWorld('thirdrailNative', {
   launchOptions(): Record<string, any> {
     return ipcRenderer.sendSync('thirdrail:launch-options');
   },
+  /** Run files (.trrun): save the finished attempt, list / open recorded runs. */
+  runs: {
+    save: (payload: unknown) => ipcRenderer.invoke('thirdrail:run-save', payload),
+    list: () => ipcRenderer.invoke('thirdrail:runs-list'),
+    open: (name?: string) => ipcRenderer.invoke('thirdrail:run-open', name),
+  },
   livesplit(cmd: string): void {
     if (typeof cmd === 'string' && ALLOWED.has(cmd)) ipcRenderer.send('thirdrail:livesplit', cmd);
   },

@@ -13,7 +13,8 @@
     "validate": "node scripts/build.mjs && node dist/cli/validate.js",
     "dist:win": "node scripts/build.mjs && electron-builder --win nsis --x64 --publish never",
     "release:win": "node scripts/build.mjs && electron-builder --win nsis --x64 --publish always",
-    "check-package": "node dist/cli/check-package.js"
+    "check-package": "node dist/cli/check-package.js",
+    "trrun": "node scripts/build.mjs && node dist/cli/trrun.js"
   },
   "license": "UNLICENSED",
   "devDependencies": {

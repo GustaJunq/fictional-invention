@@ -1,8 +1,9 @@
 # PROGRESS — ThirdRail
 
-Última atualização: **fase 5 concluída** — client renomeado para **ThirdRail**; instalador NSIS
-(gerado no CI Windows), primeira execução com download + verificação, auto-update via GitHub Releases,
-recon automático em versão nova do jogo com aviso no overlay.
+Última atualização: **fase 6 concluída** — gravação de cada run em `.trrun` (assinado), runs de
+treino/forçadas marcadas inválidas, visualizador no client (F1) e CLI para moderadores.
+Fase 5: client **ThirdRail**, instalador NSIS (gerado no CI Windows), primeira execução com download +
+verificação, auto-update via GitHub Releases, recon automático em versão nova do jogo.
 
 ## Descoberta importante (muda as fases 2 e 3)
 
@@ -31,6 +32,7 @@ npm run recon               # localiza os alvos do RECON.md na build em cache
 npm run typecheck
 npm run dist:win            # instalador NSIS (precisa de Windows, ou wine funcional)
 npm run check-package       # garante que o pacote não contém arquivos do jogo
+npm run trrun -- <arquivo.trrun> [--events] [--json]   # resumo de uma run para moderadores
 ```
 
 Flags do client (`npm start -- <flag>` ou `npx electron . <flag>`):
@@ -158,6 +160,26 @@ na descrição ("client para o jogo").
   NSIS → `check-package` → publica no GitHub Releases quando o push é uma tag `v*` (ex.: `v0.1.0`,
   igual à `version` do package.json).
 
+### Fase 6 — Verificação de run ✅
+- **Formato `.trrun`** (`src/core/trrun.ts`, JSON, `formatVersion 1`): versão do client; versão,
+  `codeHash` e `buildHash` do jogo e se os arquivos estavam íntegros no início (vêm do processo
+  principal, não da página); modo, validade + motivos, seed, trecho de treino, regras, limite de FPS;
+  linha do tempo em ms desde o início (`start`, `control`, `key` down/up, `pointer` down/up com posição
+  normalizada, `chunk` com nome/posição/impressão digital/`forced`, `coin`, `death`, `revive`,
+  `saveMeSkipped`, `invalid`, `end`); resultado (tempo do timer, fim, moedas, distância, pontos, causa).
+- **Gravação** (`src/inject/recorder.ts` → `src/main/runs.ts`): fecha a tentativa na tela de fim, num
+  reset (nova tentativa), na volta ao menu ou ao fechar; arquivo em `%APPDATA%\ThirdRail\runs\`
+  (`<data>_<modo>_<valida|invalida>_<tentativa>.trrun`); toast no overlay "Run salva — VÁLIDA/INVÁLIDA".
+- **Inválida** quando: modo treino ou seed; qualquer chunk colocado com `chunk`/`route` forçados no
+  config (verificado chunk a chunk, independente do modo escolhido); config alterado (`god`,
+  `modCoins`, …); arquivos do jogo alterados; integração incompleta. Motivos no arquivo, no overlay
+  (selo/borda) e na linha do tempo.
+- **Integridade**: HMAC-SHA256 sobre o JSON canônico. Detecta edição manual. **Não é anti-cheat
+  infalível** (a chave está no client); documentado no README.
+- **Visualizador**: menu F1 → "Runs gravadas" (lista com veredito colorido; clicar abre o resumo;
+  "Abrir arquivo .trrun…" abre qualquer arquivo) e CLI `npm run trrun` (códigos de saída 0/1/2).
+  O resumo compara o hash do jogo da run com o do jogo instalado em quem está validando.
+
 **Pendência de ambiente (não do projeto):** o `.exe` final do instalador não pôde ser gerado neste
 container. O electron-builder executa o gerador do desinstalador NSIS via wine no Linux, e o wine dá
 *segmentation fault* em qualquer executável aqui (testado com `wine cmd /c echo`). O pacote do app
@@ -185,6 +207,11 @@ Fases e o que cada uma prova:
   → faixa azul; versão nova com ponto de integração quebrado → faixa vermelha nomeando o alvo;
   checagem de update roda sem quebrar nada.
 
+- **runs — arquivos de run**: run válida real com inputs → `.trrun` com identidade do client/jogo
+  (hash igual ao do app), inputs datados, chunks, morte, fim; CLI "VÁLIDA / íntegra" (0); run de treino →
+  inválida "modo treino" + chunks `forced` (1); trecho forçado às escondidas em modo válido → inválida;
+  arquivo editado → "ADULTERADA" (2); sem assinatura → (2); visualizador no menu lista e abre o resumo.
+
 Última execução completa: ver o fim deste arquivo ("Resultado da última validação").
 
 Limitações:
@@ -199,6 +226,15 @@ Limitações:
   o validador usa polling e cliques de mouse reais nas coordenadas dos elementos.
 
 ## Checklist para testar no seu PC
+
+Gravação de runs (Fase 6)
+- [ ] Fazer uma run válida até morrer → toast "Run salva — VÁLIDA" e arquivo em `%APPDATA%\ThirdRail\runs\`.
+- [ ] F1 → Runs gravadas → clicar na run: veredito, tempo, moedas, chunks, versão do jogo batem com o que você jogou.
+- [ ] Comparar o "Tempo (timer)" do arquivo com o tempo do LiveSplit na mesma run.
+- [ ] Run em treino → arquivo e toast "INVÁLIDA" com o motivo.
+- [ ] Abrir um `.trrun` num editor, mudar as moedas, salvar → no visualizador e no `npm run trrun` aparece "ADULTERADA".
+- [ ] Mandar um `.trrun` para outra pessoa abrir no ThirdRail dela ("Abrir arquivo .trrun…").
+- [ ] Ver o tamanho dos arquivos numa run longa (vários minutos com muitos inputs).
 
 Instalador e atualização (Fase 5)
 - [ ] Criar a tag `v0.1.0` e dar push → o workflow "Release (Windows)" gera `ThirdRail-Setup-0.1.0.exe`
@@ -242,12 +278,14 @@ Modos e menu
 
 ## Resultado da última validação
 
-`npm run validate` (suíte completa, Electron real headless): **58/58 checagens passaram**.
+`npm run validate` (suíte completa, Electron real headless + app empacotado): **86/86 checagens passaram**.
 
 | fase | checagens | destaque |
 |---|---|---|
 | 1 — wrapper | 9 | sem erros de console; FPS destravado ativo |
 | ls — hooks + LiveSplit | 14 | moeda real coletada → `pause` + autokill |
 | track — pista forçada + mortes | 13 | mortes controladas A/B ("Save me!" pulado só no no-coin) |
-| seed — determinismo | 6 | 30 / 60 / sem limite (medido 26,5 / 58,8 / 417,4 fps): 14 chunks idênticos; controle sem seed diverge |
+| seed — determinismo | 6 | 30 / 60 / sem limite (medido 25,7 / 58,3 / 416,9 fps): 14 chunks idênticos; controle sem seed diverge |
 | modes — menu e modos | 16 | só pela interface (F1, cliques, R); LiveSplit mudo fora da run válida; adulteração detectada |
+| dist — app empacotado | 13 | 1ª execução com download + verificação; reparo; recon em versão nova com aviso no overlay |
+| runs — arquivos `.trrun` | 15 | válida / treino / trecho forçado / editado / sem assinatura; visualizador no menu |

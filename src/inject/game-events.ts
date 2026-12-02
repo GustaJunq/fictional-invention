@@ -24,6 +24,7 @@ export type GameEvent =
   | { type: 'coin'; coins: number; delta: number }
   | { type: 'chunk'; name: string; index: number; start: number; fp: ChunkPrint }
   | { type: 'saveMeSkipped' }
+  | { type: 'endScreen' }
   | { type: 'coinRead'; coins: number };
 
 type Listener = (e: GameEvent) => void;
@@ -143,6 +144,8 @@ export async function installGameHooks(): Promise<any> {
   // The signal calls nav.gameover() by name, so an instance override is enough.
   const nav = game.app?.nav;
   if (nav) {
+    // End-of-run screen (after death, with or without "Save me!").
+    hookMethod(nav, 'toGameover', { before: () => { if (runInfo.active) emit({ type: 'endScreen' }); } }, 'nav.toGameover');
     hookMethod(nav, 'gameover', {
       around: (orig, self) => {
         if (!skipSaveMe()) return orig();
@@ -162,7 +165,10 @@ export async function installGameHooks(): Promise<any> {
  * Kills the hero through the game's own death path (player.die). If a
  * hoverboard is active the first call only breaks the board, so retry.
  */
-export function killHero(game: any, reason = 'tr-coin') {
+/** Death cause recorded by the autokill (shows up in .trrun files). */
+export const AUTOKILL_CAUSE = 'thirdrail-autokill-coin';
+
+export function killHero(game: any, reason = AUTOKILL_CAUSE) {
   const player = game?.hero?.player;
   if (!player || typeof player.die !== 'function') { trLog('autokill: player.die not found'); return; }
   let tries = 0;

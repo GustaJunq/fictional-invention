@@ -26,6 +26,10 @@ const CSS = `
   text-align:center;box-shadow:0 2px 10px rgba(0,0,0,.4)}
 #tr-warn.warn{display:block;background:#b71c1c}
 #tr-warn.info{display:block;background:#1565c0}
+#tr-toast{position:fixed;right:12px;bottom:12px;z-index:2147483002;pointer-events:none;display:none;
+  font:700 12px/1.35 system-ui,Segoe UI,Roboto,sans-serif;color:#fff;padding:7px 12px;border-radius:8px;max-width:60vw;
+  box-shadow:0 2px 10px rgba(0,0,0,.45)}
+#tr-toast.ok{display:block;background:#2e7d32}#tr-toast.bad{display:block;background:#c62828}
 #tr-frame{position:fixed;inset:0;z-index:2147482998;pointer-events:none;display:none}
 #tr-frame.seed{display:block;box-shadow:inset 0 0 0 5px #7e57c2}
 #tr-frame.practice{display:block;box-shadow:inset 0 0 0 5px #fb8c00}
@@ -46,6 +50,8 @@ export class Overlay {
   private frameEl: HTMLDivElement;
   private badge = { text: '', kind: 'valid' };
   private warnEl: HTMLDivElement;
+  private toastEl: HTMLDivElement;
+  private toastTimer = 0;
   private warnTimer = 0;
   private frames = 0;
   private fpsWindowStart = performance.now();
@@ -72,6 +78,8 @@ export class Overlay {
     this.frameEl.id = 'tr-frame';
     this.warnEl = document.createElement('div');
     this.warnEl.id = 'tr-warn';
+    this.toastEl = document.createElement('div');
+    this.toastEl.id = 'tr-toast';
     this.style = style;
     this.ensureMounted();
     requestAnimationFrame(this.tick);
@@ -89,6 +97,7 @@ export class Overlay {
     if (!this.badgeEl.isConnected) document.body.appendChild(this.badgeEl);
     if (!this.frameEl.isConnected) document.body.appendChild(this.frameEl);
     if (!this.warnEl.isConnected) document.body.appendChild(this.warnEl);
+    if (!this.toastEl.isConnected) document.body.appendChild(this.toastEl);
   }
 
   private row(id: string): HTMLDivElement {
@@ -100,6 +109,14 @@ export class Overlay {
 
   setCoins(text: string) { this.coinText = text; }
   setStatus(text: string) { this.statusText = text; }
+
+  /** Short notification in the bottom-right corner (e.g. "run saved"). */
+  toast(text: string, kind: 'ok' | 'bad' = 'ok', ms = 6000) {
+    clearTimeout(this.toastTimer);
+    this.toastEl.textContent = text;
+    this.toastEl.className = kind;
+    this.toastTimer = window.setTimeout(() => { this.toastEl.className = ''; }, ms);
+  }
 
   /**
    * Health banner under the mode badge: 'warn' stays (integration problems),

@@ -19,6 +19,7 @@ import { setDrawsProbe, GameState } from './game-events';
 import { Modes } from './modes';
 import { Menu } from './menu';
 import { setLiveSplitGate } from './livesplit';
+import { Recorder } from './recorder';
 
 installTapReceiver(); // must exist before the game modules evaluate
 installSdkStub((m) => trLog(m));
@@ -68,6 +69,7 @@ let rules: { reset(): void } | null = null;
 let modes: Modes | null = null;
 let menu: Menu | null = null;
 let gameRef: any = null;
+let recorder: Recorder | null = null;
 
 /**
  * Quick reset: starts a new attempt right away through the game's own UI flow
@@ -106,10 +108,18 @@ installGameHooks().then((game) => {
   setDrawsProbe(() => (seed && seed.active ? seed.drawsInCall() : -1));
   modes = new Modes(game, settings, seed);
   setLiveSplitGate(() => modes!.liveSplitAllowed());
+  // Runs on a game with altered files or incomplete integration are never valid.
+  modes.setExtraReasons(() => {
+    const r: string[] = [];
+    if (launch.integrity && !launch.integrity.ok) r.push('arquivos do jogo alterados');
+    if (EXPECTED_HOOKS.some((h) => !installedHooks().includes(h))) r.push('integração incompleta');
+    return r;
+  });
   const showBadge = () => { const l = modes!.label(); overlay.setBadge(l.text, l.kind); };
   modes.onChange(showBadge);
   showBadge();
   menu = new Menu(settings, modes, game, quickReset);
+  recorder = new Recorder(game, settings, modes, timer, overlay, () => !!menu?.open);
   const h = healthCheck();
   if (h.text) overlay.setWarning(h.text, h.level || 'warn');
   trLog(`health: ${h.problems.length ? 'PROBLEMS ' + h.problems.join(' | ') : 'ok'}${launch.newGameVersion ? ' (new game version)' : ''}`);
@@ -132,6 +142,7 @@ const api = {
   seed: () => seed,
   modes: () => modes,
   menu: () => menu,
+  recorder: () => recorder,
   quickReset,
   fpsCap,
   setFpsCap,

@@ -8,6 +8,7 @@
  *   npm run validate -- --phase=seed    # fixed seed: 3 runs (30 / 60 / uncapped fps) must match
  *   npm run validate -- --phase=modes   # F1 menu, practice / seed / valid modes, quick reset, indicator
  *   npm run validate -- --phase=dist    # packaged app: first run, verify/repair, recon warning
+ *   npm run validate -- --phase=runs    # .trrun recording, validity, signature, CLI + in-client viewer
  *
  * On Linux without a display it re-executes itself under xvfb-run. WebGL then
  * runs on SwiftShader (--software-gl), so FPS numbers are not representative.
@@ -703,8 +704,119 @@ async function phaseDist() {
   }
 }
 
+// ---------------------------------------------------------------- run files (.trrun)
+function runCli(file: string, ...extra: string[]) {
+  const r = spawnSync(process.execPath, [path.join(__dirname, 'trrun.js'), file, ...extra], { encoding: 'utf8' });
+  return { code: r.status, out: r.stdout + r.stderr };
+}
+
+async function phaseRuns() {
+  const profileName = 'profile-runs';
+  const ctx = await launch(['--vsync'], profileName);
+  const runsDir = path.join(outDir, profileName, 'runs');
+  const listRuns = () => (fs.existsSync(runsDir) ? fs.readdirSync(runsDir).filter((f) => f.endsWith('.trrun')).sort() : []);
+  try {
+    const { page } = ctx;
+    await waitGameIdle(ctx);
+    await skipTutorial(ctx);
+    const launchOpts = await page.evaluate(() => (window as any).__thirdrail.launch);
+    const waitNewRun = async (before: number) => {
+      const t0 = Date.now();
+      while (listRuns().length <= before) { if (Date.now() - t0 > 30000) throw new Error('run file not written'); await sleep(300); }
+      const f = listRuns().filter((x) => !before || true).map((x) => ({ x, m: fs.statSync(path.join(runsDir, x)).mtimeMs })).sort((a, b) => b.m - a.m)[0].x;
+      return { file: path.join(runsDir, f), doc: JSON.parse(fs.readFileSync(path.join(runsDir, f), 'utf8')) };
+    };
+    const endRun = async () => {
+      // natural death first; if the hero survives too long, die through the game's own death path
+      await page.waitForFunction(() => (window as any).game.state === 3, undefined, { timeout: 40000, polling: 300 })
+        .catch(() => page.evaluate(() => (window as any).game.hero.player.die('validate')));
+      await page.waitForFunction(() => (window as any).game.state === 3, undefined, { timeout: 15000 });
+    };
+
+    // 1. a valid run with real inputs
+    let n = listRuns().length;
+    await page.mouse.click(640, 520);
+    await page.waitForFunction(() => (window as any).game.state === 1, undefined, { timeout: 30000 });
+    for (const k of ['ArrowLeft', 'ArrowRight', 'ArrowUp']) { await sleep(400); await page.keyboard.press(k); }
+    await endRun();
+    let { file, doc } = await waitNewRun(n);
+    const keys = doc.events.filter((e: any) => e.type === 'key');
+    const ts = doc.events.map((e: any) => e.t);
+    check('Runs: .trrun written for a valid run', doc.format === 'thirdrail-run' && doc.run.mode === 'valid' && doc.run.valid === true, `${path.basename(file)} reasons=${JSON.stringify(doc.run.invalidReasons)}`);
+    check('Runs: client + game identity (version and code hash match the app)', doc.client.name === 'ThirdRail' && doc.game.versionId === launchOpts.game.versionId && doc.game.codeHash === launchOpts.game.codeHash && doc.game.filesIntact === true, JSON.stringify(doc.game).slice(0, 140));
+    check('Runs: inputs recorded with timestamps', keys.length >= 6 && keys.every((e: any) => e.t > 0) && ts.every((t: number, i: number) => i === 0 || t >= ts[i - 1]), `${keys.length} key events, first t=${keys[0]?.t}`);
+    check('Runs: chunks, coins/death and end recorded', doc.events.filter((e: any) => e.type === 'chunk').length >= 3 && doc.events.some((e: any) => e.type === 'death') && doc.events.at(-1).type === 'end' && doc.run.durationMs > 0, `chunks=${doc.run.chunks} end=${doc.run.end} coins=${doc.run.coins} t=${doc.run.durationMs}ms`);
+    let cli = runCli(file);
+    check('Runs CLI: valid run -> VÁLIDA, signature intact (exit 0)', cli.code === 0 && /VÁLIDA/.test(cli.out) && /íntegra/.test(cli.out), cli.out.split('\n').slice(2, 4).join(' | '));
+    const toast = await page.evaluate(() => document.getElementById('tr-toast')?.textContent ?? '');
+    check('Runs: overlay confirms the saved run', /Run salva — VÁLIDA/.test(toast), toast);
+    const validFile = file;
+
+    // 2. practice run -> invalid in the file
+    await toggleMenu(page, true);
+    await uiClick(page, '#tr-menu .modes button[data-m="practice"]');
+    await uiSelect(page, '#tr-chunk', 'default_tunnel');
+    await toggleMenu(page, false);
+    n = listRuns().length;
+    await page.keyboard.press('KeyR');
+    await page.waitForFunction(() => (window as any).game.state === 1, undefined, { timeout: 30000 });
+    await sleep(1500);
+    await page.evaluate(() => (window as any).game.hero.player.die('validate'));
+    await page.waitForFunction(() => (window as any).game.state === 3, undefined, { timeout: 15000 });
+    ({ file, doc } = await waitNewRun(n));
+    check('Runs: practice run marked invalid in the file', doc.run.mode === 'practice' && doc.run.valid === false && doc.run.invalidReasons.includes('modo treino') && doc.events.some((e: any) => e.type === 'chunk' && e.forced), JSON.stringify(doc.run.invalidReasons));
+    cli = runCli(file);
+    check('Runs CLI: practice run -> INVÁLIDA (exit 1)', cli.code === 1 && /INVÁLIDA/.test(cli.out), cli.out.split('\n').slice(2, 3).join(''));
+
+    // 3. valid mode but a chunk forced behind the client's back -> invalid
+    await toggleMenu(page, true);
+    await uiClick(page, '#tr-menu .modes button[data-m="valid"]');
+    await toggleMenu(page, false);
+    await page.evaluate(() => { (window as any).__thirdrail.config().chunk = 'default_epic'; });
+    n = listRuns().length;
+    await page.keyboard.press('KeyR');
+    await page.waitForFunction(() => (window as any).game.state === 1, undefined, { timeout: 30000 });
+    await sleep(1500);
+    await page.evaluate(() => (window as any).game.hero.player.die('validate'));
+    await page.waitForFunction(() => (window as any).game.state === 3, undefined, { timeout: 15000 });
+    ({ file, doc } = await waitNewRun(n));
+    check('Runs: forced chunk in valid mode -> file invalid (trecho forçado)', doc.run.mode === 'valid' && doc.run.valid === false && doc.run.invalidReasons.some((r: string) => /forçad/.test(r)), JSON.stringify(doc.run.invalidReasons));
+    await page.evaluate(() => { (window as any).__thirdrail.config().chunk = ''; });
+
+    // 4. manual edits are detected
+    const tampered = path.join(runsDir, 'zz_editada_manualmente.trrun');
+    const td = JSON.parse(fs.readFileSync(validFile, 'utf8'));
+    td.run.coins = 0; td.run.durationMs += 5000;
+    fs.writeFileSync(tampered, JSON.stringify(td));
+    cli = runCli(tampered);
+    check('Runs CLI: edited file -> NÃO CONFIÁVEL / ADULTERADA (exit 2)', cli.code === 2 && /ADULTERADA/.test(cli.out), cli.out.split('\n').slice(2, 4).join(' | '));
+    const unsigned = path.join(outDir, 'sem_assinatura.trrun');
+    delete td.integrity; fs.writeFileSync(unsigned, JSON.stringify(td));
+    cli = runCli(unsigned);
+    check('Runs CLI: unsigned file -> NÃO CONFIÁVEL (exit 2)', cli.code === 2 && /ausente/.test(cli.out), '');
+
+    // 5. in-client viewer
+    await toggleMenu(page, true);
+    await page.waitForFunction(() => document.querySelectorAll('#tr-runs li[data-run]').length >= 4, undefined, { timeout: 10000, polling: 200 });
+    const rows = await page.evaluate(() => [...document.querySelectorAll('#tr-runs li[data-run]')].map((li) => [(li as HTMLElement).dataset.run, li.querySelector('.verdict')?.textContent]));
+    check('Viewer: run list in the F1 menu with verdicts', rows.some((r) => r[1] === 'VÁLIDA') && rows.some((r) => r[1] === 'INVÁLIDA') && rows.some((r) => r[1] === 'NÃO CONFIÁVEL'), JSON.stringify(rows));
+    await uiClick(page, `#tr-runs li[data-run="${path.basename(validFile)}"]`);
+    await page.waitForFunction(() => document.querySelector('#tr-viewer.open'), undefined, { timeout: 5000, polling: 100 });
+    const view = await page.evaluate(() => document.querySelector('#tr-viewer')?.textContent ?? '');
+    check('Viewer: opens the run summary (verdict, signature, time, game)', /VÁLIDA/.test(view) && /íntegra/.test(view) && /Tempo \(timer\)/.test(view) && /igual ao jogo instalado aqui/.test(view), view.slice(0, 160));
+    const geo = await page.evaluate(() => { const v = document.getElementById('tr-viewer')!; const r = v.getBoundingClientRect(); return { display: getComputedStyle(v).display, w: r.width, h: r.height, parent: v.parentElement?.id, top: document.elementFromPoint(innerWidth / 2, innerHeight / 2)?.closest('#tr-viewer') ? 'viewer' : 'other' }; });
+    check('Viewer: summary panel is on top of the screen', geo.display === 'flex' && geo.w > 0 && geo.top === 'viewer', JSON.stringify(geo));
+    await sleep(1000); // let the compositor paint (software GL is slow)
+    await screenshot(ctx, 'run-viewer.png');
+    check('Runs: no console errors / page errors', ctx.errors.length === 0, ctx.errors.slice(0, 3).join(' | '));
+  } finally {
+    saveLogs(ctx, 'console-runs.log');
+    await closeApp(ctx);
+  }
+}
+
 (async () => {
-  const phases: [string, () => Promise<void>][] = [['1', phase1], ['ls', phaseLiveSplit], ['track', phaseTrack], ['seed', phaseSeed], ['modes', phaseModes], ['dist', phaseDist]];
+  const phases: [string, () => Promise<void>][] = [['1', phase1], ['ls', phaseLiveSplit], ['track', phaseTrack], ['seed', phaseSeed], ['modes', phaseModes], ['dist', phaseDist], ['runs', phaseRuns]];
   for (const [name, fn] of phases) {
     if (!wants(name)) continue;
     try { await fn(); } catch (e) { check(`phase ${name} crashed`, false, String(e)); }

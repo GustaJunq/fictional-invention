@@ -34,6 +34,18 @@ const CSS = `
 #tr-menu .key{font-family:ui-monospace,Consolas,monospace;background:#0e1722;border:1px solid #37475a;border-radius:4px;padding:2px 6px}
 #tr-menu fieldset{border:0;padding:0;margin:0}
 #tr-menu fieldset[disabled]{opacity:.45}
+#tr-menu .runs{list-style:none;padding:0;margin:6px 0;max-height:170px;overflow:auto;border:1px solid #2d4258;border-radius:6px}
+#tr-menu .runs li{display:flex;gap:8px;align-items:center;padding:5px 8px;border-bottom:1px solid #1f2f42;cursor:pointer;font-size:12px}
+#tr-menu .runs li:hover{background:#1d2b3b}
+#tr-menu .verdict{font-weight:800;border-radius:4px;padding:1px 6px;font-size:11px}
+#tr-menu .v-ok{background:#2e7d32}#tr-menu .v-bad{background:#c62828}#tr-menu .v-untrusted{background:#6a1b9a}
+#tr-viewer{position:fixed;inset:0;display:none;align-items:center;justify-content:center;background:rgba(0,0,0,.6);z-index:2147483200}
+#tr-viewer.open{display:flex}
+#tr-viewer .panel{width:min(620px,94vw)}
+#tr-viewer table{width:100%;border-collapse:collapse;font-size:13px}
+#tr-viewer td{padding:3px 6px;border-bottom:1px solid #1f2f42;vertical-align:top}
+#tr-viewer td:first-child{color:#90a4ae;white-space:nowrap}
+#tr-viewer .chunks{font-family:ui-monospace,Consolas,monospace;font-size:11px;color:#b0bec5;max-height:110px;overflow:auto}
 `;
 
 /** KeyboardEvent.code -> label a person recognises (KeyR -> R, Digit1 -> 1). */
@@ -47,12 +59,14 @@ export class Menu {
   private pausedRun = false;
   private bindingKey: keyof Settings | null = null;
   private catalog: ChunkInfo[] = [];
+  private viewer: HTMLDivElement;
   private style: HTMLStyleElement;
 
   /** The page body is the game's: our nodes can be detached, so (re)attach on use. */
   private ensureMounted() {
     if (!this.style.isConnected) (document.head || document.documentElement).appendChild(this.style);
     if (!this.root.isConnected) document.body.appendChild(this.root);
+    if (!this.viewer.isConnected) this.root.appendChild(this.viewer);
   }
 
   constructor(private settings: Settings, private modes: Modes, private game: any, private quickReset: () => void) {
@@ -60,6 +74,8 @@ export class Menu {
     this.style.textContent = CSS;
     this.root = document.createElement('div');
     this.root.id = 'tr-menu';
+    this.viewer = document.createElement('div');
+    this.viewer.id = 'tr-viewer';
     loadChunkCatalog().then((c) => { this.catalog = c; if (this.isOpen) this.render(); }).catch(() => {});
     modes.onChange(() => { if (this.isOpen) this.renderStatus(); });
   }
@@ -105,6 +121,7 @@ export class Menu {
       this.render();
       return true;
     }
+    if (e.code === 'Escape' && this.viewer.classList.contains('open')) { e.preventDefault(); this.viewer.classList.remove('open'); return true; }
     if (e.code === this.settings.menuKey || e.code === 'Escape') { e.preventDefault(); this.close(); return true; }
     return true; // everything else stays inside the menu (inputs), never reaches the game
   }
@@ -178,10 +195,54 @@ export class Menu {
       ${this.keyBtn('quickResetKey', 'Reset rápido (reinicia a run)')}
       ${this.keyBtn('resetKey', 'Reset do LiveSplit')}
       ${this.keyBtn('menuKey', 'Menu')}
+      <h3>Runs gravadas (.trrun)</h3>
+      <div class="row"><button class="btn" id="tr-runs-refresh">Atualizar</button><button class="btn" id="tr-runs-open">Abrir arquivo .trrun…</button></div>
+      <ul class="runs" id="tr-runs"><li class="muted">carregando…</li></ul>
       <div class="status" id="tr-status"></div>
     </div>`;
+    this.root.appendChild(this.viewer);
     this.wire();
     this.renderStatus();
+    void this.loadRuns();
+  }
+
+  private native(): any { return (window as any).thirdrailNative; }
+
+  /** Recent run files (from the main process, already verified). */
+  async loadRuns() {
+    const ul = this.root.querySelector<HTMLUListElement>('#tr-runs');
+    if (!ul) return;
+    const n = this.native();
+    if (!n?.runs) { ul.innerHTML = '<li class="muted">disponível só no app</li>'; return; }
+    const list: { name: string; verdict: string; mode: string; durationMs: number; coins: number }[] = await n.runs.list();
+    if (!list.length) { ul.innerHTML = '<li class="muted">nenhuma run gravada ainda</li>'; return; }
+    const cls = (v: string) => (v === 'VÁLIDA' ? 'v-ok' : v === 'INVÁLIDA' ? 'v-bad' : 'v-untrusted');
+    const esc = (t: string) => t.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]!));
+    ul.innerHTML = list.map((r) => `<li data-run="${esc(r.name)}"><span class="verdict ${cls(r.verdict)}">${r.verdict}</span>
+      <span>${esc(r.name)}</span><span class="muted">${(r.durationMs / 1000).toFixed(2)} s · ${r.coins} moedas</span></li>`).join('');
+    ul.querySelectorAll<HTMLLIElement>('li[data-run]').forEach((li) => li.addEventListener('click', () => void this.openRun(li.dataset.run)));
+  }
+
+  /** Shows the moderator summary of a run file (from the list, or any file via the OS dialog). */
+  async openRun(name?: string) {
+    const n = this.native();
+    if (!n?.runs) return;
+    const r = await n.runs.open(name);
+    if (!r) return;
+    const s = r.summary;
+    const esc = (t: string) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]!));
+    const color = s.verdict === 'VÁLIDA' ? '#2e7d32' : s.verdict === 'INVÁLIDA' ? '#c62828' : '#6a1b9a';
+    this.viewer.innerHTML = `<div class="panel">
+      <h2>${esc(r.name)}</h2>
+      <div class="status" style="background:${color}">${s.verdict}${s.reasons.length ? ' — ' + esc(s.reasons.join('; ')) : ''}</div>
+      <table>${s.lines.map(([k, v]: [string, string]) => `<tr><td>${esc(k)}</td><td>${esc(v)}</td></tr>`).join('')}</table>
+      <h3>Chunks (${s.chunkNames.length})</h3>
+      <div class="chunks">${esc(s.chunkNames.join(' → ') || '—')}</div>
+      <div class="muted" style="margin-top:8px">A assinatura detecta edição manual do arquivo; não é anti-cheat infalível.</div>
+      <div class="row" style="margin-top:10px"><button class="btn" id="tr-viewer-close">Fechar (Esc)</button></div>
+    </div>`;
+    this.viewer.classList.add('open');
+    this.viewer.querySelector('#tr-viewer-close')?.addEventListener('click', () => this.viewer.classList.remove('open'));
   }
 
   private renderStatus() {
@@ -215,6 +276,8 @@ export class Menu {
     q<HTMLInputElement>('#tr-nocoin')?.addEventListener('change', (e) => this.set('coinEndsRun', (e.target as HTMLInputElement).checked, false));
     q<HTMLInputElement>('#tr-autokill')?.addEventListener('change', (e) => this.set('autokill', (e.target as HTMLInputElement).checked, false));
     q<HTMLInputElement>('#tr-pausedeath')?.addEventListener('change', (e) => this.set('pauseOnDeath', (e.target as HTMLInputElement).checked, false));
+    q<HTMLButtonElement>('#tr-runs-refresh')?.addEventListener('click', () => void this.loadRuns());
+    q<HTMLButtonElement>('#tr-runs-open')?.addEventListener('click', () => void this.openRun());
     this.root.querySelectorAll<HTMLButtonElement>('[data-bind]').forEach((b) =>
       b.addEventListener('click', () => { this.bindingKey = b.dataset.bind as keyof Settings; this.render(); }));
   }

@@ -41,6 +41,9 @@ export class Modes {
   /** Validity snapshot of the current attempt (set at run start, can only get worse). */
   attempt: Validity = { valid: true, reasons: [] };
   private listeners: (() => void)[] = [];
+  /** Extra reasons from outside the game config (game files altered, integration incomplete). */
+  private extra: () => string[] = () => [];
+  setExtraReasons(fn: () => string[]) { this.extra = fn; }
   /** "Start on chunk": the chosen chunk still has to be moved to the front of the track. */
   private startOnPending = false;
 
@@ -96,6 +99,7 @@ export class Modes {
     const cfg = gameConfig();
     if (!cfg) reasons.push('config do jogo inacessível');
     else for (const [k, ok, label] of CONFIG_DEFAULTS) if (!ok(cfg[k])) reasons.push(label);
+    reasons.push(...this.extra());
     return { valid: reasons.length === 0, reasons };
   }
 

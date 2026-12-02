@@ -15,6 +15,7 @@ await Promise.all([
       'cli/recon': 'src/cli/recon.ts',
       'cli/validate': 'src/cli/validate.ts',
       'cli/check-package': 'src/cli/check-package.ts',
+      'cli/trrun': 'src/cli/trrun.ts',
     }, outdir: 'dist' }),
   // Runs inside the game page (main world). Plain IIFE, no Node APIs.
   build({ ...common, platform: 'browser', format: 'iife', sourcemap: false,
