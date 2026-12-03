@@ -33,6 +33,14 @@ export class SpeedrunTimer {
     this.emit();
   }
 
+  /** Continues after a pause (e.g. revive through "Save me!"), keeping the paused time out. */
+  resume(now = performance.now()) {
+    if (this.state !== 'paused') return;
+    this.startedAt += now - this.pausedAt;
+    this.state = 'running';
+    this.emit();
+  }
+
   reset() {
     if (this.state === 'armed') return;
     this.state = 'armed';

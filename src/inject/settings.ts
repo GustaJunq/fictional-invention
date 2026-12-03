@@ -30,6 +30,8 @@ export interface Settings {
   fpsCap: number;
   /** Trim the rear of the last train car to the visible model ("Modified by TR"). */
   trainRearPrecise: boolean;
+  /** Streamer Mode (game Settings panel): ON = no "Save me!" and no hoverboard. */
+  streamerMode: boolean;
 }
 
 export const DEFAULTS: Settings = {
@@ -51,6 +53,7 @@ export const DEFAULTS: Settings = {
   coinFlash: true,
   fpsCap: 0,
   trainRearPrecise: false,
+  streamerMode: true,
 };
 
 const KEY = 'thirdrail:settings:v1'; // v2: pauseOnDeath default changed

@@ -113,7 +113,7 @@ export class Recorder {
       ...(this.mods.size ? { modifications: [...this.mods] } : {}),
       seed: s.mode === 'seed' || (s.mode === 'practice' && s.practiceFixedVariations) ? s.seed : null,
       practice: s.mode === 'practice' ? { chunk: s.practiceChunk, repeat: s.practiceRepeat, fixedVariations: s.practiceFixedVariations } : null,
-      rules: { coinEndsRun: s.coinEndsRun, autokill: s.autokill, pauseOnDeath: s.pauseOnDeath },
+      rules: { coinEndsRun: s.coinEndsRun, autokill: s.autokill, pauseOnDeath: s.pauseOnDeath, streamerMode: s.streamerMode },
       fpsCap: fpsCap(),
       startedAt: this.startedAt,
       endedAt: new Date().toISOString(),

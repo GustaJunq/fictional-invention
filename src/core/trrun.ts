@@ -39,7 +39,7 @@ export interface RunRecord {
   modifications?: string[];
   seed: number | null;
   practice: { chunk: string; repeat: boolean; fixedVariations: boolean } | null;
-  rules: { coinEndsRun: boolean; autokill: boolean; pauseOnDeath: boolean };
+  rules: { coinEndsRun: boolean; autokill: boolean; pauseOnDeath: boolean; streamerMode?: boolean };
   fpsCap: number;
   startedAt: string;
   endedAt: string;
@@ -143,7 +143,7 @@ export function summarizeRun(doc: TrrunFile | null, status: IntegrityStatus, cur
     ['Chunks colocados', String(r.chunks)],
     ['Inputs registrados', String(r.inputs)],
     ['Limite de FPS', r.fpsCap ? `${r.fpsCap} fps` : 'sem limite'],
-    ['Regras', `no-coin ${r.rules.coinEndsRun ? 'sim' : 'não'} · autokill ${r.rules.autokill ? 'sim' : 'não'}`],
+    ['Regras', `no-coin ${r.rules.coinEndsRun ? 'sim' : 'não'} · autokill ${r.rules.autokill ? 'sim' : 'não'}${r.rules.streamerMode === undefined ? '' : ` · Streamer Mode ${r.rules.streamerMode ? 'ON (sem Save me / prancha)' : 'OFF'}`}`],
     ['Início', r.startedAt],
     ['Client', `${doc.client.name} ${doc.client.version}`],
     ['Jogo', `${doc.game.versionId.slice(0, 8)} · código ${doc.game.codeHash.slice(0, 16)}…${sameGame ? ` (${sameGame})` : ''}`],

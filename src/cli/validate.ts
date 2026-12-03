@@ -10,6 +10,7 @@
  *   npm run validate -- --phase=dist    # packaged app: first run, verify/repair, recon warning
  *   npm run validate -- --phase=runs    # .trrun recording, validity, signature, CLI + in-client viewer
  *   npm run validate -- --phase=hitbox  # "Modified by TR" precise train rear
+ *   npm run validate -- --phase=streamer # Streamer Mode row in the game Settings panel
  *
  * On Linux without a display it re-executes itself under xvfb-run. WebGL then
  * runs on SwiftShader (--software-gl), so FPS numbers are not representative.
@@ -323,13 +324,13 @@ async function phaseTrack() {
     const coinsA = await page.evaluate(() => { const c = (window as any).__thirdrail.runInfo.coins; (window as any).game.hero.player.die('validate'); return c; });
     await page.waitForFunction(() => (window as any).game.state === 3, undefined, { timeout: 15000 });
     await sleep(2500); // nav opens "Save me!" ~0.75s after game over
-    check('Death A (no-coin mode, 0 coins): LS pause sent', coinsA === 0 && ls.got.slice(nA).includes('pause'), `coins=${coinsA} ls=${JSON.stringify(ls.got.slice(nA))}`);
+    check('Death A (Streamer Mode on, 0 coins): LS pause sent', coinsA === 0 && ls.got.slice(nA).includes('pause'), `coins=${coinsA} ls=${JSON.stringify(ls.got.slice(nA))}`);
     const a = { log: ctx.logs.some((l) => /save-me skipped/.test(l)), saveMe: await saveMeOpen(), endOfRun: await endOfRunOpen() };
     check('Death A: "Save me!" skipped -> end of run', a.log && !a.saveMe && a.endOfRun, JSON.stringify(a));
     await screenshot(ctx, 'death-nocoin-end-of-run.png');
 
-    // Case B - no-coin mode OFF: LS still pauses on death (pauseOnDeath), "Save me!" shown as usual.
-    await page.evaluate(() => { (window as any).__thirdrail.settings.coinEndsRun = false; });
+    // Case B - Streamer Mode OFF: LS still pauses on death (pauseOnDeath), "Save me!" shown as usual.
+    await page.evaluate(() => { (window as any).__thirdrail.settings.coinEndsRun = false; (window as any).__thirdrail.settings.streamerMode = false; });
     const skippedBefore = ctx.logs.filter((l) => /save-me skipped/.test(l)).length;
     await page.evaluate(() => (window as any).game.app.nav.toGame());
     await page.waitForFunction(() => (window as any).game.state === 1, undefined, { timeout: 30000 });
@@ -338,12 +339,12 @@ async function phaseTrack() {
     await dieNow();
     await page.waitForFunction(() => (window as any).game.state === 3, undefined, { timeout: 15000 });
     await sleep(2500);
-    check('Death B (no-coin mode off): LS pause sent (pauseOnDeath)', ls.got.slice(nB).includes('pause'), JSON.stringify(ls.got.slice(nB)));
+    check('Death B (Streamer Mode off): LS pause sent (pauseOnDeath)', ls.got.slice(nB).includes('pause'), JSON.stringify(ls.got.slice(nB)));
     const skippedAfter = ctx.logs.filter((l) => /save-me skipped/.test(l)).length;
     const b = { skippedLogs: skippedAfter - skippedBefore, saveMe: await saveMeOpen() };
-    check('Death B: "Save me!" NOT skipped outside no-coin mode', b.skippedLogs === 0 && b.saveMe, JSON.stringify(b));
+    check('Death B: "Save me!" shown with Streamer Mode off', b.skippedLogs === 0 && b.saveMe, JSON.stringify(b));
     await screenshot(ctx, 'death-normal-saveme.png');
-    await page.evaluate(() => { (window as any).__thirdrail.settings.coinEndsRun = true; });
+    await page.evaluate(() => { (window as any).__thirdrail.settings.coinEndsRun = true; (window as any).__thirdrail.settings.streamerMode = true; });
 
     await page.evaluate(() => (window as any).__thirdrail.track.clearForcing());
     const cleared = await page.evaluate(() => (window as any).__thirdrail.config().chunk);
@@ -884,8 +885,103 @@ async function phaseHitbox() {
   }
 }
 
+// ---------------------------------------------------------------- Streamer Mode (game Settings panel)
+async function phaseStreamer() {
+  const ls = await mockLiveSplit();
+  const profileName = 'profile-streamer';
+  const ctx = await launch(['--vsync', `--livesplit=127.0.0.1:${ls.port}`], profileName);
+  const runsDir = path.join(outDir, profileName, 'runs');
+  const newestRun = () => {
+    const f = fs.readdirSync(runsDir).filter((x) => x.endsWith('.trrun')).map((x) => ({ x, m: fs.statSync(path.join(runsDir, x)).mtimeMs })).sort((a, b) => b.m - a.m)[0];
+    return JSON.parse(fs.readFileSync(path.join(runsDir, f.x), 'utf8'));
+  };
+  try {
+    const { page } = ctx;
+    await waitGameIdle(ctx);
+    await skipTutorial(ctx);
+    const rowInfo = () => page.evaluate(() => {
+      const r = (window as any).__thirdrail.streamer()?.row();
+      if (!r) return null;
+      const b = r.getBounds();
+      return { title: r.title?.text, sub: r.subtitle?.text, x: b.x + b.width * 0.25, y: b.y + b.height / 2, w: b.width, h: b.height, setting: (window as any).__thirdrail.settings.streamerMode };
+    });
+    const settingsOpen = () => page.evaluate(() => (window as any).game.app.settings._opened === true);
+
+    // the game's gear button opens its Settings panel, where our row lives
+    await page.mouse.click(47, 47);
+    await page.waitForFunction(() => (window as any).game.app.settings._opened === true, undefined, { timeout: 10000, polling: 200 });
+    await sleep(800);
+    let r = await rowInfo();
+    check('Streamer: "Streamer Mode" row inside the game Settings panel (default ON)', !!r && r.title === 'Streamer Mode' && r.sub === 'On' && r.setting === true && r.w > 0, JSON.stringify(r));
+    await screenshot(ctx, 'streamer-settings-on.png');
+    await page.mouse.click(r!.x, r!.y);
+    await sleep(600);
+    r = await rowInfo();
+    check('Streamer: tapping the row switches it OFF', !!r && r.sub === 'Off' && r.setting === false, JSON.stringify(r));
+    await page.mouse.click(r!.x, r!.y);
+    await sleep(600);
+    r = await rowInfo();
+    check('Streamer: tapping again switches it back ON', !!r && r.sub === 'On' && r.setting === true, JSON.stringify(r));
+    await page.evaluate(() => (window as any).game.app.settings.close());
+    await sleep(500);
+    check('Streamer: Settings panel closes normally', !(await settingsOpen()));
+
+    // ON: no hoverboard, no "Save me!"
+    await page.mouse.click(640, 520);
+    await page.waitForFunction(() => (window as any).game.state === 1, undefined, { timeout: 30000 });
+    await page.waitForFunction(() => (window as any).__thirdrail.timer.state === 'running', undefined, { timeout: 10000 });
+    await sleep(2500);
+    const boardOn = await page.evaluate(() => { const h = (window as any).game.hero.hoverboard; h.onDoubleTap(); return h.isOn(); });
+    check('Streamer ON: double tap does not start the hoverboard', boardOn === false);
+    await page.evaluate(() => (window as any).game.hero.player.die('validate'));
+    await page.waitForFunction(() => (window as any).game.state === 3, undefined, { timeout: 15000 });
+    await sleep(2500);
+    const endOn = await page.evaluate(() => ({ saveMe: (window as any).game.app.saveme._opened === true, end: (window as any).game.app.gameover._opened === true || (window as any).game.app.highScoreScreen._opened === true }));
+    check('Streamer ON: no "Save me!", straight to the end of the run', !endOn.saveMe && endOn.end, JSON.stringify(endOn));
+    check('Streamer ON: recorded in the .trrun (run still valid)', newestRun().run.rules.streamerMode === true && newestRun().run.valid === true, JSON.stringify(newestRun().run.rules));
+
+    // OFF (switched through the game panel again): hoverboard + "Save me!" back, revive resumes LiveSplit
+    await page.evaluate(() => (window as any).game.app.nav.toGameover ? null : null);
+    await page.mouse.click(47, 47).catch(() => {});
+    const opened = await page.waitForFunction(() => (window as any).game.app.settings._opened === true, undefined, { timeout: 4000, polling: 200 }).then(() => true).catch(() => false);
+    if (!opened) await page.evaluate(() => (window as any).game.app.settings.open());
+    await sleep(800);
+    r = await rowInfo();
+    await page.mouse.click(r!.x, r!.y);
+    await sleep(600);
+    check('Streamer: switched OFF from the panel', (await rowInfo())?.setting === false);
+    await page.evaluate(() => (window as any).game.app.settings.close());
+    await page.keyboard.press('KeyR');
+    await page.waitForFunction(() => (window as any).game.state === 1, undefined, { timeout: 30000 });
+    await page.waitForFunction(() => (window as any).__thirdrail.timer.state === 'running', undefined, { timeout: 10000 });
+    await sleep(2500);
+    const boardOff = await page.evaluate(() => { const h = (window as any).game.hero.hoverboard; h.onDoubleTap(); return h.isOn(); });
+    check('Streamer OFF: double tap starts the hoverboard', boardOff === true);
+    const n0 = ls.got.length;
+    // first hit only breaks the board, the second one kills
+    await page.evaluate(() => (window as any).game.hero.player.die('validate'));
+    await sleep(300);
+    await page.evaluate(() => (window as any).game.hero.player.die('validate'));
+    await page.waitForFunction(() => (window as any).game.state === 3, undefined, { timeout: 15000 });
+    await page.waitForFunction(() => (window as any).game.app.saveme._opened === true, undefined, { timeout: 8000, polling: 200 }).catch(() => {});
+    const saveMe = await page.evaluate(() => (window as any).game.app.saveme._opened === true);
+    check('Streamer OFF: "Save me!" offered after death', saveMe);
+    await page.evaluate(() => (window as any).game.app.saveme.reviveWithKeys());
+    await page.waitForFunction(() => (window as any).game.state === 1, undefined, { timeout: 15000 }).catch(() => {});
+    await sleep(800);
+    const after = { state: await page.evaluate(() => (window as any).game.state), timer: await page.evaluate(() => (window as any).__thirdrail.timer.state), ls: ls.got.slice(n0) };
+    check('Streamer OFF: revive resumes LiveSplit and the HUD timer', after.state === 1 && after.timer === 'running' && after.ls.join(',') === 'pause,resume', JSON.stringify(after));
+    await screenshot(ctx, 'streamer-off-revived.png');
+    check('Streamer: no console errors / page errors', ctx.errors.length === 0, ctx.errors.slice(0, 3).join(' | '));
+  } finally {
+    saveLogs(ctx, 'console-streamer.log');
+    await closeApp(ctx);
+    ls.close();
+  }
+}
+
 (async () => {
-  const phases: [string, () => Promise<void>][] = [['1', phase1], ['ls', phaseLiveSplit], ['track', phaseTrack], ['seed', phaseSeed], ['modes', phaseModes], ['dist', phaseDist], ['runs', phaseRuns], ['hitbox', phaseHitbox]];
+  const phases: [string, () => Promise<void>][] = [['1', phase1], ['ls', phaseLiveSplit], ['track', phaseTrack], ['seed', phaseSeed], ['modes', phaseModes], ['dist', phaseDist], ['runs', phaseRuns], ['hitbox', phaseHitbox], ['streamer', phaseStreamer]];
   for (const [name, fn] of phases) {
     if (!wants(name)) continue;
     try { await fn(); } catch (e) { check(`phase ${name} crashed`, false, String(e)); }

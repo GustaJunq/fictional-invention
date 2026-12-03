@@ -21,6 +21,7 @@ import { Menu } from './menu';
 import { setLiveSplitGate } from './livesplit';
 import { Recorder } from './recorder';
 import { installTrainRear, TrainRearStats } from './hitbox';
+import { installStreamerMode } from './streamer';
 
 installTapReceiver(); // must exist before the game modules evaluate
 installSdkStub((m) => trLog(m));
@@ -72,6 +73,7 @@ let menu: Menu | null = null;
 let gameRef: any = null;
 let recorder: Recorder | null = null;
 let trainRear: { stats: TrainRearStats } | null = null;
+let streamer: ReturnType<typeof installStreamerMode> | null = null;
 
 /**
  * Quick reset: starts a new attempt right away through the game's own UI flow
@@ -123,6 +125,7 @@ installGameHooks().then((game) => {
   menu = new Menu(settings, modes, game, quickReset);
   trainRear = installTrainRear(game, () => settings.trainRearPrecise);
   menu.trainRearModels = () => trainRear?.stats.models ?? {};
+  streamer = installStreamerMode(game, settings, () => { if (menu?.open) menu.show(); });
   recorder = new Recorder(game, settings, modes, timer, overlay, () => !!menu?.open);
   const h = healthCheck();
   if (h.text) overlay.setWarning(h.text, h.level || 'warn');
@@ -149,6 +152,7 @@ const api = {
   menu: () => menu,
   recorder: () => recorder,
   trainRear: () => trainRear,
+  streamer: () => streamer,
   quickReset,
   fpsCap,
   setFpsCap,

@@ -6,7 +6,8 @@
  *   coin picked up                -> LiveSplit: pause  + autokill the hero
  *   death                         -> LiveSplit: pause (setting pauseOnDeath, default on)
  *   reset key                     -> LiveSplit: reset
- *   after autokill, or any death in no-coin mode -> "Save me!" skipped, straight to end of run
+ *   Streamer Mode ON (game Settings panel)  -> "Save me!" skipped, straight to end of run
+ *   revive through "Save me!" (Streamer OFF) after a death -> LiveSplit: resume
  */
 import { trLog } from './console';
 import { GameEvent, killHero, onGameEvent, runInfo, setSaveMePolicy } from './game-events';
@@ -58,8 +59,9 @@ export function installRunRules(game: any, settings: Settings, timer: SpeedrunTi
   let lsPaused = false;
   let autokilled = false;
   const pauseLs = () => { if (!lsPaused) { lsPaused = true; send('pause'); } timer.pause(); };
-  // No revive offer after an autokill, nor after any death while the no-coin rule is on.
-  setSaveMePolicy(() => autokilled || settings.coinEndsRun);
+  // "Save me!" exists only with Streamer Mode OFF (set in the game's own Settings panel).
+  setSaveMePolicy(() => settings.streamerMode);
+  let pausedByDeath = false;
 
   onGameEvent((e: GameEvent) => {
     switch (e.type) {
@@ -67,6 +69,7 @@ export function installRunRules(game: any, settings: Settings, timer: SpeedrunTi
         coinHandled = false;
         lsPaused = false;
         autokilled = false;
+        pausedByDeath = false;
         if (settings.lsAutoReset) send('reset');
         send('starttimer');
         timer.reset();
@@ -85,7 +88,12 @@ export function installRunRules(game: any, settings: Settings, timer: SpeedrunTi
         overlay.setCoins(`Moedas: ${e.coins}`);
         break;
       case 'death':
-        if (settings.pauseOnDeath) pauseLs();
+        if (settings.pauseOnDeath && !lsPaused) { pauseLs(); pausedByDeath = true; }
+        break;
+      case 'revive':
+        // Revived through "Save me!": the attempt goes on. Only undo a pause caused by the death
+        // (an attempt ended by a coin in no-coin mode stays paused).
+        if (pausedByDeath && !coinHandled) { pausedByDeath = false; lsPaused = false; send('resume'); timer.resume(); }
         break;
     }
   });

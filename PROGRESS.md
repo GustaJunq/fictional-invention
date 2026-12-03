@@ -187,6 +187,16 @@ arquivo do jogo, código do client presente, `app-update.yml` presente).
 O passo `check-package` falhou nesse workflow por um bug do próprio script (no Windows a listagem do asar
 usa `\`), corrigido depois da tag: as próximas versões rodam com a checagem corrigida.
 
+### Streamer Mode (painel de configurações do jogo) ✅
+- Linha nativa **"Streamer Mode — On/Off"** no painel da **engrenagem do jogo** (não no F1), criada com a
+  mesma classe da linha "Sound" e adicionada pelo próprio `addItem` do painel; tocar alterna.
+- **ON** (padrão): sem "Save me!" (vai direto para a tela de fim) e sem prancha (o duplo toque não liga o
+  hoverboard). **OFF**: o jogo como é, com "Save me!" e prancha.
+- Substitui a regra antiga "pular Save me no modo no-coin": quem decide agora é o Streamer Mode.
+- Com OFF, reviver pelo "Save me!" depois de uma morte manda `resume` ao LiveSplit e retoma o timer do HUD
+  (uma tentativa encerrada por moeda no no-coin continua pausada).
+- Só tira recursos, não facilita: a run continua válida; o `.trrun` registra `streamerMode`.
+
 ### Colisão: "traseira dos trens precisa" (Modified by TR) ✅
 Pedido: rotas de no-coin que exigem passar logo atrás de um trem ficam quase impossíveis porque a
 hitbox de cada vagão é uma caixa fixa (18 × 29 × 58), maior que vários modelos.
@@ -230,6 +240,9 @@ Fases e o que cada uma prova:
   → faixa azul; versão nova com ponto de integração quebrado → faixa vermelha nomeando o alvo;
   checagem de update roda sem quebrar nada.
 
+- **streamer — Streamer Mode**: linha "Streamer Mode" no painel da engrenagem (clique de mouse real),
+  alterna On/Off; ON: duplo toque não liga a prancha, morte vai direto ao fim, `.trrun` registra;
+  OFF: prancha liga, "Save me!" aparece, reviver manda `resume` e o timer volta a correr.
 - **hitbox — Modified by TR**: opção pelo menu → selo; só o último vagão de cada trem cortado, exatamente
   até o modelo; demais vagões com 58; `.trrun` "MODIFIED BY TR" (3); LiveSplit ativo; desligar restaura.
 - **runs — arquivos de run**: run válida real com inputs → `.trrun` com identidade do client/jogo
@@ -251,6 +264,11 @@ Limitações:
   o validador usa polling e cliques de mouse reais nas coordenadas dos elementos.
 
 ## Checklist para testar no seu PC
+
+Streamer Mode
+- [ ] Engrenagem do jogo → linha "Streamer Mode": tocar alterna On/Off (e continua assim depois de reabrir o client).
+- [ ] ON: duplo toque não liga a prancha; morrer vai direto para a tela de fim.
+- [ ] OFF: prancha funciona; "Save me!" aparece; reviver com chave faz o LiveSplit continuar de onde pausou.
 
 Traseira dos trens (Modified by TR)
 - [ ] F1 → ligar "Traseira dos trens precisa" → selo ciano "Modified by TR".
@@ -289,9 +307,9 @@ LiveSplit (com Control → Start TCP Server)
 - [ ] HUD mostra "LiveSplit: conectado".
 - [ ] Tocar em play → LiveSplit inicia junto (`reset` + `starttimer`).
 - [ ] Pegar uma moeda → LiveSplit pausa e o personagem morre na hora (também de hoverboard).
-- [ ] Morrer sem moeda → LiveSplit pausa e vai direto para a tela de fim, sem "Save me!".
+- [ ] Morrer sem moeda (Streamer Mode ON) → LiveSplit pausa e vai direto para a tela de fim, sem "Save me!".
 - [ ] F2 → LiveSplit reseta. Ver se o LiveSplit pede para salvar recordes no `reset` (depende dele).
-- [ ] Desligar o no-coin no menu → "Save me!" volta a aparecer; LiveSplit ainda pausa na morte.
+- [ ] Streamer Mode OFF → "Save me!" volta a aparecer; LiveSplit pausa na morte e continua se reviver.
 
 Modos e menu
 - [ ] O client sempre abre em **RUN VÁLIDA** (selo verde pequeno no topo).

@@ -190,9 +190,10 @@ export class Menu {
       <label>Limite de FPS <select id="tr-cap">${caps.map((c) => `<option value="${c}" ${c === capNow ? 'selected' : ''}>${c ? c + ' fps' : 'sem limite'}</option>`).join('')}</select></label>
 
       <h3>Regras da run (LiveSplit)</h3>
-      <label><input type="checkbox" id="tr-nocoin" ${s.coinEndsRun ? 'checked' : ''}> Modo no-coin: pegar moeda encerra a tentativa (pausa o LiveSplit, sem "Save me!")</label>
+      <label><input type="checkbox" id="tr-nocoin" ${s.coinEndsRun ? 'checked' : ''}> Modo no-coin: pegar moeda encerra a tentativa (pausa o LiveSplit)</label>
       <label><input type="checkbox" id="tr-autokill" ${s.autokill ? 'checked' : ''}> Autokill ao pegar moeda</label>
       <label><input type="checkbox" id="tr-pausedeath" ${s.pauseOnDeath ? 'checked' : ''}> Pausar o LiveSplit na morte</label>
+      <div class="muted">"Save me!" e prancha: <b>Streamer Mode</b> na engrenagem do jogo (agora: ${s.streamerMode ? 'ON — sem Save me e sem prancha' : 'OFF — com Save me e prancha'}).</div>
 
       <h3>Colisão — Modified by TR</h3>
       <label><input type="checkbox" id="tr-trainrear" ${s.trainRearPrecise ? 'checked' : ''}> Traseira dos trens precisa: corta só a sobra da hitbox
