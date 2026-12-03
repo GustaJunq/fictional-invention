@@ -294,7 +294,8 @@ Instalador e atualização (Fase 5)
       Conferir que o jogo ficou em `%APPDATA%\ThirdRail\game-cache` e que o instalador tem ~100 MB sem o jogo.
 - [ ] Fechar e abrir de novo: a tela passa rápido (só verificação) e o jogo abre.
 - [ ] Apagar/alterar um arquivo em `game-cache\builds\<versão>\assets` → ao abrir, é reparado sozinho.
-- [ ] Publicar `v0.1.1` (mudando a `version`) → o app instalado baixa e pergunta "Reiniciar agora".
+- [ ] `version` já está em 0.1.1 no branch: criar a tag `v0.1.1` no commit "Release 0.1.1" → com a 0.1.0
+      instalada aberta, o app baixa a 0.1.1 e pergunta "Reiniciar agora".
 - [ ] Desinstalar: o ThirdRail sai; o cache do jogo em `%APPDATA%\ThirdRail` fica (apague à mão se quiser).
 
 Instalação e wrapper
