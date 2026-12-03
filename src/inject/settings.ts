@@ -28,6 +28,8 @@ export interface Settings {
   coinFlash: boolean;
   /** Frame-rate cap (0 = uncapped). */
   fpsCap: number;
+  /** Trim the rear of the last train car to the visible model ("Modified by TR"). */
+  trainRearPrecise: boolean;
 }
 
 export const DEFAULTS: Settings = {
@@ -48,6 +50,7 @@ export const DEFAULTS: Settings = {
   quickResetKey: 'KeyR',
   coinFlash: true,
   fpsCap: 0,
+  trainRearPrecise: false,
 };
 
 const KEY = 'thirdrail:settings:v1'; // v2: pauseOnDeath default changed

@@ -187,6 +187,22 @@ arquivo do jogo, código do client presente, `app-update.yml` presente).
 O passo `check-package` falhou nesse workflow por um bug do próprio script (no Windows a listagem do asar
 usa `\`), corrigido depois da tag: as próximas versões rodam com a checagem corrigida.
 
+### Colisão: "traseira dos trens precisa" (Modified by TR) ✅
+Pedido: rotas de no-coin que exigem passar logo atrás de um trem ficam quase impossíveis porque a
+hitbox de cada vagão é uma caixa fixa (18 × 29 × 58), maior que vários modelos.
+- **Medido** em runtime com a `Box3` do próprio three.js do jogo, no momento em que cada vagão é montado:
+  sobra da caixa atrás do modelo visível — `train_cargo` 1,43 · `train_standard` 1,09 ·
+  `train_standardwagon` 0,87 · `train_freight` (locomotiva) 3,10.
+- **Ajuste** (`src/inject/hitbox.ts`, menu F1 → "Colisão — Modified by TR"): corta **só** a sobra atrás do
+  **último vagão** de cada trem, até o fim do modelo visível. A face que você encontra primeiro, as
+  laterais, o topo e os vãos entre vagões ficam iguais. Aplicado 2 frames depois da colocação do chunk
+  (o jogo adiciona objetos à cena de forma adiada); vagões reaproveitados do pool voltam a 58;
+  desligar a opção restaura os vagões já na pista. A impressão digital da seed é tirada antes do ajuste.
+- **Rotulagem transparente**: selo "Modified by TR" (ciano) no overlay e no título da janela; o `.trrun`
+  registra a modificação e o veredito vira **MODIFIED BY TR** (CLI: código 3). Não aparece como run
+  original e não é marcada inválida; o LiveSplit continua ativo. Quem modera vê exatamente o que mudou.
+- O tamanho da hitbox das **moedas** não é alterado (só o dos trens, como pedido).
+
 **Pendência de ambiente (não do projeto):** o `.exe` final do instalador não pôde ser gerado neste
 container. O electron-builder executa o gerador do desinstalador NSIS via wine no Linux, e o wine dá
 *segmentation fault* em qualquer executável aqui (testado com `wine cmd /c echo`). O pacote do app
@@ -214,6 +230,8 @@ Fases e o que cada uma prova:
   → faixa azul; versão nova com ponto de integração quebrado → faixa vermelha nomeando o alvo;
   checagem de update roda sem quebrar nada.
 
+- **hitbox — Modified by TR**: opção pelo menu → selo; só o último vagão de cada trem cortado, exatamente
+  até o modelo; demais vagões com 58; `.trrun` "MODIFIED BY TR" (3); LiveSplit ativo; desligar restaura.
 - **runs — arquivos de run**: run válida real com inputs → `.trrun` com identidade do client/jogo
   (hash igual ao do app), inputs datados, chunks, morte, fim; CLI "VÁLIDA / íntegra" (0); run de treino →
   inválida "modo treino" + chunks `forced` (1); trecho forçado às escondidas em modo válido → inválida;
@@ -233,6 +251,12 @@ Limitações:
   o validador usa polling e cliques de mouse reais nas coordenadas dos elementos.
 
 ## Checklist para testar no seu PC
+
+Traseira dos trens (Modified by TR)
+- [ ] F1 → ligar "Traseira dos trens precisa" → selo ciano "Modified by TR".
+- [ ] Testar as rotas de no-coin que passam logo atrás do último vagão: a batida deve acontecer só no modelo visível.
+- [ ] Conferir que trocar de faixa entre dois vagões do mesmo trem continua igual ao jogo original.
+- [ ] Ver o `.trrun` dessa run no visualizador: veredito "MODIFIED BY TR" com a modificação listada.
 
 Gravação de runs (Fase 6)
 - [ ] Fazer uma run válida até morrer → toast "Run salva — VÁLIDA" e arquivo em `%APPDATA%\ThirdRail\runs\`.

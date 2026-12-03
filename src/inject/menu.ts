@@ -38,7 +38,7 @@ const CSS = `
 #tr-menu .runs li{display:flex;gap:8px;align-items:center;padding:5px 8px;border-bottom:1px solid #1f2f42;cursor:pointer;font-size:12px}
 #tr-menu .runs li:hover{background:#1d2b3b}
 #tr-menu .verdict{font-weight:800;border-radius:4px;padding:1px 6px;font-size:11px}
-#tr-menu .v-ok{background:#2e7d32}#tr-menu .v-bad{background:#c62828}#tr-menu .v-untrusted{background:#6a1b9a}
+#tr-menu .v-ok{background:#2e7d32}#tr-menu .v-mod{background:#00838f}#tr-menu .v-bad{background:#c62828}#tr-menu .v-untrusted{background:#6a1b9a}
 #tr-viewer{position:fixed;inset:0;display:none;align-items:center;justify-content:center;background:rgba(0,0,0,.6);z-index:2147483200}
 #tr-viewer.open{display:flex}
 #tr-viewer .panel{width:min(620px,94vw)}
@@ -68,6 +68,9 @@ export class Menu {
     if (!this.root.isConnected) document.body.appendChild(this.root);
     if (!this.viewer.isConnected) this.root.appendChild(this.viewer);
   }
+
+  /** Measured rear overhang per train model (filled by the hitbox module). */
+  trainRearModels: () => Record<string, number> = () => ({});
 
   constructor(private settings: Settings, private modes: Modes, private game: any, private quickReset: () => void) {
     this.style = document.createElement('style');
@@ -191,6 +194,14 @@ export class Menu {
       <label><input type="checkbox" id="tr-autokill" ${s.autokill ? 'checked' : ''}> Autokill ao pegar moeda</label>
       <label><input type="checkbox" id="tr-pausedeath" ${s.pauseOnDeath ? 'checked' : ''}> Pausar o LiveSplit na morte</label>
 
+      <h3>Colisão — Modified by TR</h3>
+      <label><input type="checkbox" id="tr-trainrear" ${s.trainRearPrecise ? 'checked' : ''}> Traseira dos trens precisa: corta só a sobra da hitbox
+        atrás do <b>último vagão</b>, até o fim do modelo visível (frente, laterais e topo intactos)</label>
+      <div class="muted">${(() => { const m = this.trainRearModels(); const k = Object.keys(m); return k.length
+        ? 'Sobra medida: ' + k.map((n) => `${n} ${m[n].toFixed(2)}`).join(' · ')
+        : 'Sobra medida ao montar os vagões (aparece depois da primeira run).'; })()}<br>
+        Runs com isto ligado ficam marcadas <b>Modified by TR</b> no overlay e no arquivo .trrun.</div>
+
       <h3>Teclas</h3>
       ${this.keyBtn('quickResetKey', 'Reset rápido (reinicia a run)')}
       ${this.keyBtn('resetKey', 'Reset do LiveSplit')}
@@ -216,7 +227,7 @@ export class Menu {
     if (!n?.runs) { ul.innerHTML = '<li class="muted">disponível só no app</li>'; return; }
     const list: { name: string; verdict: string; mode: string; durationMs: number; coins: number }[] = await n.runs.list();
     if (!list.length) { ul.innerHTML = '<li class="muted">nenhuma run gravada ainda</li>'; return; }
-    const cls = (v: string) => (v === 'VÁLIDA' ? 'v-ok' : v === 'INVÁLIDA' ? 'v-bad' : 'v-untrusted');
+    const cls = (v: string) => (v === 'VÁLIDA' ? 'v-ok' : v === 'INVÁLIDA' ? 'v-bad' : v === 'MODIFIED BY TR' ? 'v-mod' : 'v-untrusted');
     const esc = (t: string) => t.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]!));
     ul.innerHTML = list.map((r) => `<li data-run="${esc(r.name)}"><span class="verdict ${cls(r.verdict)}">${r.verdict}</span>
       <span>${esc(r.name)}</span><span class="muted">${(r.durationMs / 1000).toFixed(2)} s · ${r.coins} moedas</span></li>`).join('');
@@ -231,7 +242,7 @@ export class Menu {
     if (!r) return;
     const s = r.summary;
     const esc = (t: string) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]!));
-    const color = s.verdict === 'VÁLIDA' ? '#2e7d32' : s.verdict === 'INVÁLIDA' ? '#c62828' : '#6a1b9a';
+    const color = s.verdict === 'VÁLIDA' ? '#2e7d32' : s.verdict === 'INVÁLIDA' ? '#c62828' : s.verdict === 'MODIFIED BY TR' ? '#00838f' : '#6a1b9a';
     this.viewer.innerHTML = `<div class="panel">
       <h2>${esc(r.name)}</h2>
       <div class="status" style="background:${color}">${s.verdict}${s.reasons.length ? ' — ' + esc(s.reasons.join('; ')) : ''}</div>
@@ -249,7 +260,7 @@ export class Menu {
     const el = this.root.querySelector<HTMLDivElement>('#tr-status');
     if (!el) return;
     const l = this.modes.label();
-    const color = { valid: '#2e7d32', invalid: '#c62828', seed: '#5e35b1', practice: '#ef6c00' }[l.kind];
+    const color = { valid: '#2e7d32', invalid: '#c62828', seed: '#5e35b1', practice: '#ef6c00', modified: '#00838f' }[l.kind];
     el.style.background = color;
     el.textContent = l.text;
   }
@@ -273,6 +284,7 @@ export class Menu {
       setFpsCap(v);
       this.set('fpsCap', v, false);
     });
+    q<HTMLInputElement>('#tr-trainrear')?.addEventListener('change', (e) => this.set('trainRearPrecise', (e.target as HTMLInputElement).checked));
     q<HTMLInputElement>('#tr-nocoin')?.addEventListener('change', (e) => this.set('coinEndsRun', (e.target as HTMLInputElement).checked, false));
     q<HTMLInputElement>('#tr-autokill')?.addEventListener('change', (e) => this.set('autokill', (e.target as HTMLInputElement).checked, false));
     q<HTMLInputElement>('#tr-pausedeath')?.addEventListener('change', (e) => this.set('pauseOnDeath', (e.target as HTMLInputElement).checked, false));

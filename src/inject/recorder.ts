@@ -26,6 +26,8 @@ export class Recorder {
   private startedAt = '';
   private death: { coins: number; distance: number; score: number; cause: string | null } | null = null;
   private invalidLogged = new Set<string>();
+  /** Every modification active at any point of the attempt. */
+  private mods = new Set<string>();
   readonly saved: { name: string; valid: boolean }[] = [];
 
   constructor(private game: any, private settings: Settings, private modes: Modes, private timer: SpeedrunTimer,
@@ -48,6 +50,7 @@ export class Recorder {
     // Validity can only get worse during an attempt: log each new reason in the timeline.
     modes.onChange(() => {
       if (!this.open) return;
+      for (const m of this.modes.modifications()) this.mods.add(m);
       const fresh = this.modes.attempt.reasons.filter((r) => !this.invalidLogged.has(r));
       if (!this.modes.attempt.valid && fresh.length) {
         fresh.forEach((r) => this.invalidLogged.add(r));
@@ -66,6 +69,7 @@ export class Recorder {
         this.events = [];
         this.death = null;
         this.invalidLogged = new Set();
+        this.mods = new Set(this.modes.modifications());
         this.t0 = performance.now();
         this.startedAt = new Date().toISOString();
         this.open = true;
@@ -106,6 +110,7 @@ export class Recorder {
       mode: s.mode,
       valid: s.mode === 'valid' && this.modes.attempt.valid && reasons.length === 0,
       invalidReasons: reasons,
+      ...(this.mods.size ? { modifications: [...this.mods] } : {}),
       seed: s.mode === 'seed' || (s.mode === 'practice' && s.practiceFixedVariations) ? s.seed : null,
       practice: s.mode === 'practice' ? { chunk: s.practiceChunk, repeat: s.practiceRepeat, fixedVariations: s.practiceFixedVariations } : null,
       rules: { coinEndsRun: s.coinEndsRun, autokill: s.autokill, pauseOnDeath: s.pauseOnDeath },
@@ -128,7 +133,8 @@ export class Recorder {
     n.runs.save(payload).then((r) => {
       this.saved.push({ name: r.name, valid: run.valid });
       trLog(`run saved: ${r.name} (${run.valid ? 'VALID' : 'INVALID: ' + reasons.join(', ')})`);
-      this.overlay.toast(`Run salva — ${run.valid ? 'VÁLIDA' : 'INVÁLIDA'} · ${r.name}`, run.valid ? 'ok' : 'bad');
+      const label = !run.valid ? 'INVÁLIDA' : run.modifications ? 'Modified by TR' : 'VÁLIDA';
+      this.overlay.toast(`Run salva — ${label} · ${r.name}`, run.valid ? 'ok' : 'bad');
     }).catch((e) => { trLog(`run save failed: ${e}`); this.overlay.toast('Falha ao salvar a run', 'bad'); });
   }
 }

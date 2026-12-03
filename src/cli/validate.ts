@@ -9,6 +9,7 @@
  *   npm run validate -- --phase=modes   # F1 menu, practice / seed / valid modes, quick reset, indicator
  *   npm run validate -- --phase=dist    # packaged app: first run, verify/repair, recon warning
  *   npm run validate -- --phase=runs    # .trrun recording, validity, signature, CLI + in-client viewer
+ *   npm run validate -- --phase=hitbox  # "Modified by TR" precise train rear
  *
  * On Linux without a display it re-executes itself under xvfb-run. WebGL then
  * runs on SwiftShader (--software-gl), so FPS numbers are not representative.
@@ -815,8 +816,76 @@ async function phaseRuns() {
   }
 }
 
+// ---------------------------------------------------------------- "Modified by TR": precise train rear
+async function phaseHitbox() {
+  const ls = await mockLiveSplit();
+  const profileName = 'profile-hitbox';
+  const ctx = await launch(['--vsync', `--livesplit=127.0.0.1:${ls.port}`], profileName);
+  const runsDir = path.join(outDir, profileName, 'runs');
+  try {
+    const { page } = ctx;
+    await waitGameIdle(ctx);
+    await skipTutorial(ctx);
+    // turn the option on through the F1 menu
+    await toggleMenu(page, true);
+    await uiClick(page, '#tr-trainrear');
+    await toggleMenu(page, false);
+    const b = await page.evaluate(() => ({ kind: document.getElementById('tr-badge')?.className, text: document.getElementById('tr-badge')?.textContent, title: document.title }));
+    check('Hitbox: option on -> "Modified by TR" badge (not invalid)', b.kind === 'modified' && /Modified by TR/.test(b.text ?? '') && /Modified by TR/.test(b.title), JSON.stringify(b));
+
+    const n0 = ls.got.length;
+    await page.mouse.click(640, 520);
+    await page.waitForFunction(() => (window as any).game.state === 1, undefined, { timeout: 30000 });
+    await page.waitForFunction(() => (window as any).__thirdrail.runInfo.chunks.filter((c: string) => c !== 'intro').length >= 3, undefined, { timeout: 30000, polling: 300 });
+    await sleep(500);
+    check('Hitbox: LiveSplit still driven (valid run, modified)', ls.got.slice(n0).join(',') === 'reset,starttimer', JSON.stringify(ls.got.slice(n0)));
+    const geo = await page.evaluate(() => {
+      const cars = (window as any).game.level.entities.filter((e: any) => 'wagonModelName' in e && e.active);
+      const models = (window as any).__thirdrail.trainRear().stats.models;
+      return { models, cars: cars.map((c: any) => ({ x: c.body.x, front: c.body.front, back: c.body.back, depth: c.body.depth, trim: c.__trTrimmed || 0, model: c.__trModel })) };
+    });
+    const trimmed = geo.cars.filter((c: any) => c.trim > 0);
+    const isLast = (c: any) => !geo.cars.some((o: any) => o !== c && Math.abs(o.x - c.x) < 1 && Math.abs(o.back - c.front) < 4 + c.trim);
+    const exact = trimmed.every((c: any) => Math.abs(c.depth - (58 - (geo.models[c.model] ?? NaN))) < 0.01);
+    check('Hitbox: models measured (rear overhang per model)', Object.keys(geo.models).length > 0, JSON.stringify(geo.models));
+    check('Hitbox: some last cars trimmed, exactly to the visible model', trimmed.length > 0 && exact, `${trimmed.length}/${geo.cars.length} cars trimmed: ${JSON.stringify(trimmed.slice(0, 3))}`);
+    check('Hitbox: only the LAST car of a train is trimmed', trimmed.every(isLast), '');
+    check('Hitbox: every other car keeps the original 58-deep box', geo.cars.filter((c: any) => !c.trim).every((c: any) => c.depth === 58), '');
+    await page.evaluate(() => (window as any).game.hero.player.die('validate'));
+    await page.waitForFunction(() => (window as any).game.state === 3, undefined, { timeout: 15000 });
+    const t0 = Date.now();
+    while (!(fs.existsSync(runsDir) && fs.readdirSync(runsDir).some((f) => f.endsWith('.trrun')))) { if (Date.now() - t0 > 30000) throw new Error('no run file'); await sleep(300); }
+    const f = path.join(runsDir, fs.readdirSync(runsDir).find((x) => x.endsWith('.trrun'))!);
+    const doc = JSON.parse(fs.readFileSync(f, 'utf8'));
+    const cli = runCli(f);
+    check('Hitbox: .trrun valid + modification declared, verdict MODIFIED BY TR (exit 3)',
+      doc.run.valid === true && (doc.run.modifications ?? []).some((m: string) => /traseira dos trens/.test(m)) && cli.code === 3 && /MODIFIED BY TR/.test(cli.out),
+      `${JSON.stringify(doc.run.modifications)} exit=${cli.code}`);
+    await screenshot(ctx, 'hitbox-modified.png');
+
+    // option off -> next attempt has no trimmed car (reused cars restored to 58)
+    await toggleMenu(page, true);
+    await uiClick(page, '#tr-trainrear');
+    await toggleMenu(page, false);
+    await page.keyboard.press('KeyR');
+    await page.waitForFunction(() => (window as any).game.state === 1, undefined, { timeout: 30000 });
+    await page.waitForFunction(() => (window as any).__thirdrail.runInfo.chunks.filter((c: string) => c !== 'intro').length >= 3, undefined, { timeout: 30000, polling: 300 });
+    await sleep(500);
+    const off = await page.evaluate(() => {
+      const cars = (window as any).game.level.entities.filter((e: any) => 'wagonModelName' in e && e.active);
+      return { n: cars.length, bad: cars.filter((c: any) => c.body.depth !== 58).length, badge: document.getElementById('tr-badge')?.className };
+    });
+    check('Hitbox: option off -> all cars back to 58, badge RUN VÁLIDA', off.n > 0 && off.bad === 0 && off.badge === 'valid', JSON.stringify(off));
+    check('Hitbox: no console errors / page errors', ctx.errors.length === 0, ctx.errors.slice(0, 3).join(' | '));
+  } finally {
+    saveLogs(ctx, 'console-hitbox.log');
+    await closeApp(ctx);
+    ls.close();
+  }
+}
+
 (async () => {
-  const phases: [string, () => Promise<void>][] = [['1', phase1], ['ls', phaseLiveSplit], ['track', phaseTrack], ['seed', phaseSeed], ['modes', phaseModes], ['dist', phaseDist], ['runs', phaseRuns]];
+  const phases: [string, () => Promise<void>][] = [['1', phase1], ['ls', phaseLiveSplit], ['track', phaseTrack], ['seed', phaseSeed], ['modes', phaseModes], ['dist', phaseDist], ['runs', phaseRuns], ['hitbox', phaseHitbox]];
   for (const [name, fn] of phases) {
     if (!wants(name)) continue;
     try { await fn(); } catch (e) { check(`phase ${name} crashed`, false, String(e)); }

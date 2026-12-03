@@ -21,6 +21,7 @@ const CSS = `
 #tr-badge.invalid{background:#c62828;font-size:15px}
 #tr-badge.seed{background:#5e35b1;font-size:15px}
 #tr-badge.practice{background:#ef6c00;font-size:15px}
+#tr-badge.modified{background:#00838f;font-size:13px}
 #tr-warn{position:fixed;top:34px;left:50%;transform:translateX(-50%);z-index:2147483001;pointer-events:none;display:none;
   font:700 12px/1.35 system-ui,Segoe UI,Roboto,sans-serif;color:#fff;padding:6px 12px;border-radius:8px;max-width:min(760px,94vw);
   text-align:center;box-shadow:0 2px 10px rgba(0,0,0,.4)}
@@ -34,6 +35,7 @@ const CSS = `
 #tr-frame.seed{display:block;box-shadow:inset 0 0 0 5px #7e57c2}
 #tr-frame.practice{display:block;box-shadow:inset 0 0 0 5px #fb8c00}
 #tr-frame.invalid{display:block;box-shadow:inset 0 0 0 5px #e53935}
+#tr-frame.modified{display:block;box-shadow:inset 0 0 0 3px #26c6da}
 #tr-flash{position:fixed;inset:0;z-index:2147482999;pointer-events:none;opacity:0;
   box-shadow:inset 0 0 0 6px #ffd54f, inset 0 0 60px rgba(255,213,79,.55);transition:opacity .18s ease-out}
 #tr-flash.on{opacity:1;transition:none}
@@ -134,7 +136,7 @@ export class Overlay {
    * coloured frame around the window for anything that is not a valid run.
    * The window title carries the mode too (visible in OBS window capture).
    */
-  setBadge(text: string, kind: 'valid' | 'invalid' | 'seed' | 'practice') {
+  setBadge(text: string, kind: 'valid' | 'invalid' | 'seed' | 'practice' | 'modified') {
     if (text === this.badge.text && kind === this.badge.kind) return;
     this.badge = { text, kind };
     this.badgeEl.textContent = text;

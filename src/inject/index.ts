@@ -4,7 +4,7 @@
  * LiveSplit run rules.
  */
 import { trLog } from './console'; // must be first: captures console before the game disables it
-import { installTapReceiver, gameConfig, tappedModules } from './tap';
+import { installTapReceiver, gameConfig, tappedModules, findExport } from './tap';
 import { installBeaconFilter, installSdkStub } from './sdk-stub';
 import * as track from './track';
 import { loadSettings, saveSettings } from './settings';
@@ -20,6 +20,7 @@ import { Modes } from './modes';
 import { Menu } from './menu';
 import { setLiveSplitGate } from './livesplit';
 import { Recorder } from './recorder';
+import { installTrainRear, TrainRearStats } from './hitbox';
 
 installTapReceiver(); // must exist before the game modules evaluate
 installSdkStub((m) => trLog(m));
@@ -70,6 +71,7 @@ let modes: Modes | null = null;
 let menu: Menu | null = null;
 let gameRef: any = null;
 let recorder: Recorder | null = null;
+let trainRear: { stats: TrainRearStats } | null = null;
 
 /**
  * Quick reset: starts a new attempt right away through the game's own UI flow
@@ -119,6 +121,8 @@ installGameHooks().then((game) => {
   modes.onChange(showBadge);
   showBadge();
   menu = new Menu(settings, modes, game, quickReset);
+  trainRear = installTrainRear(game, () => settings.trainRearPrecise);
+  menu.trainRearModels = () => trainRear?.stats.models ?? {};
   recorder = new Recorder(game, settings, modes, timer, overlay, () => !!menu?.open);
   const h = healthCheck();
   if (h.text) overlay.setWarning(h.text, h.level || 'warn');
@@ -138,11 +142,13 @@ const api = {
   hooks: installedHooks,
   config: gameConfig,
   tapped: tappedModules,
+  findExport,
   track,
   seed: () => seed,
   modes: () => modes,
   menu: () => menu,
   recorder: () => recorder,
+  trainRear: () => trainRear,
   quickReset,
   fpsCap,
   setFpsCap,

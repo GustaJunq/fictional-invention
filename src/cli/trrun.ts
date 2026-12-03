@@ -1,7 +1,8 @@
 /**
  * Run file viewer for moderators.
  *   npm run trrun -- <arquivo.trrun> [--json] [--events]
- * Exit code: 0 = VÁLIDA, 1 = INVÁLIDA, 2 = NÃO CONFIÁVEL (assinatura não confere / arquivo inválido).
+ * Exit code: 0 = VÁLIDA, 1 = INVÁLIDA, 2 = NÃO CONFIÁVEL (assinatura não confere / arquivo inválido),
+ *            3 = MODIFIED BY TR (válida, com ajuste de colisão do ThirdRail declarado no arquivo).
  * The signature only detects manual edits; it is not an infallible anti-cheat.
  */
 import * as fs from 'node:fs';
@@ -26,4 +27,4 @@ if (process.argv.includes('--json')) {
   }
   console.log('\n  Nota: a assinatura detecta edição manual do arquivo; não é anti-cheat infalível.');
 }
-process.exit(s.verdict === 'VÁLIDA' ? 0 : s.verdict === 'INVÁLIDA' ? 1 : 2);
+process.exit({ 'VÁLIDA': 0, 'INVÁLIDA': 1, 'NÃO CONFIÁVEL': 2, 'MODIFIED BY TR': 3 }[s.verdict]);

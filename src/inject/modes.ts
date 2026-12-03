@@ -155,7 +155,18 @@ export class Modes {
   /** LiveSplit is only driven for valid runs. */
   liveSplitAllowed(): boolean { return this.settings.mode === 'valid' && this.check().valid; }
 
-  label(): { text: string; kind: 'valid' | 'invalid' | 'seed' | 'practice' } {
+  /**
+   * Collision adjustments made by the client. Not cheating-by-stealth: a run
+   * with any of these is labelled "Modified by TR" on the overlay and in the
+   * run file, never shown as an unmodified valid run.
+   */
+  modifications(): string[] {
+    const m: string[] = [];
+    if (this.settings.trainRearPrecise) m.push('traseira dos trens = fim do modelo visível (último vagão)');
+    return m;
+  }
+
+  label(): { text: string; kind: 'valid' | 'invalid' | 'seed' | 'practice' | 'modified' } {
     const s = this.settings;
     if (s.mode === 'seed') return { text: `SEED FIXA ${s.seed} — NÃO É RUN VÁLIDA`, kind: 'seed' };
     if (s.mode === 'practice') {
@@ -165,6 +176,7 @@ export class Modes {
     const v = this.check();
     if (!v.valid) return { text: `INVÁLIDA — ${v.reasons.join(', ')}`, kind: 'invalid' };
     if (!this.attempt.valid && runInfo.active) return { text: `TENTATIVA INVÁLIDA — ${this.attempt.reasons.join(', ')}`, kind: 'invalid' };
+    if (this.modifications().length) return { text: 'Modified by TR — traseira dos trens precisa', kind: 'modified' };
     return { text: 'RUN VÁLIDA', kind: 'valid' };
   }
 }

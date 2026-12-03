@@ -27,12 +27,14 @@ Cada tentativa é gravada em `%APPDATA%\ThirdRail\runs\` como um arquivo `.trrun
 versão do client, versão e hash do código do jogo, modo (válido / seed / treino), seed, regras,
 linha do tempo com timestamps (inputs, chunks colocados, moedas, morte) e resultado.
 Runs em modo treino/seed, com trecho forçado, com arquivos do jogo alterados ou com a integração
-incompleta saem marcadas como **inválidas**, no arquivo e no overlay.
+incompleta saem marcadas como **inválidas**, no arquivo e no overlay. Runs com um ajuste de colisão do
+ThirdRail ligado (ex.: "traseira dos trens precisa") saem como **MODIFIED BY TR**, com o ajuste descrito
+no arquivo, para que quem modera decida se ele vale na categoria.
 
 Para conferir uma run: menu **F1 → Runs gravadas** (ou "Abrir arquivo .trrun…"), ou pela linha de comando:
 
 ```bash
-npm run trrun -- caminho/da/run.trrun          # resumo; código de saída 0 válida, 1 inválida, 2 não confiável
+npm run trrun -- caminho/da/run.trrun          # resumo; saída 0 válida, 1 inválida, 2 não confiável, 3 modified by TR
 npm run trrun -- caminho/da/run.trrun --events # inclui a linha do tempo completa
 ```
 

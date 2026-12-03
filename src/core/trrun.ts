@@ -35,6 +35,8 @@ export interface RunRecord {
   mode: 'valid' | 'seed' | 'practice';
   valid: boolean;
   invalidReasons: string[];
+  /** Collision adjustments made by ThirdRail during the attempt ("Modified by TR"). Absent = none. */
+  modifications?: string[];
   seed: number | null;
   practice: { chunk: string; repeat: boolean; fixedVariations: boolean } | null;
   rules: { coinEndsRun: boolean; autokill: boolean; pauseOnDeath: boolean };
@@ -107,7 +109,7 @@ const fmtTime = (ms: number) => {
 
 export interface RunSummary {
   integrity: IntegrityStatus;
-  verdict: 'VÁLIDA' | 'INVÁLIDA' | 'NÃO CONFIÁVEL';
+  verdict: 'VÁLIDA' | 'MODIFIED BY TR' | 'INVÁLIDA' | 'NÃO CONFIÁVEL';
   reasons: string[];
   lines: [string, string][];
   chunkNames: string[];
@@ -124,11 +126,15 @@ export function summarizeRun(doc: TrrunFile | null, status: IntegrityStatus, cur
   if (!doc.game.filesIntact) reasons.push('arquivos do jogo alterados no PC do jogador');
   const chunkEvents = doc.events.filter((e): e is Extract<RunEvent, { type: 'chunk' }> => e.type === 'chunk');
   if (chunkEvents.some((c) => c.forced) && !reasons.some((x) => /forçad/.test(x))) reasons.push('trecho forçado durante a run');
-  const verdict = status !== 'ok' ? 'NÃO CONFIÁVEL' : r.valid && reasons.length === 0 ? 'VÁLIDA' : 'INVÁLIDA';
+  const mods = r.modifications ?? [];
+  const verdict = status !== 'ok' ? 'NÃO CONFIÁVEL'
+    : !(r.valid && reasons.length === 0) ? 'INVÁLIDA'
+    : mods.length ? 'MODIFIED BY TR' : 'VÁLIDA';
   const sameGame = currentGame ? (currentGame.codeHash === doc.game.codeHash ? 'igual ao jogo instalado aqui' : 'DIFERENTE do jogo instalado aqui') : '';
   const lines: [string, string][] = [
     ['Veredito', verdict],
     ['Assinatura', { ok: 'íntegra', tampered: 'ADULTERADA', unsigned: 'ausente', malformed: '—' }[status]],
+    ['Modificações (Modified by TR)', mods.length ? mods.join('; ') : 'nenhuma'],
     ['Modo', { valid: 'run válida', seed: `seed fixa (${r.seed})`, practice: `treino no coin (${r.practice?.chunk ?? '?'}${r.practice?.repeat ? ', repetindo' : ''})` }[r.mode] ?? r.mode],
     ['Tempo (timer)', fmtTime(r.durationMs)],
     ['Fim', `${r.end}${r.deathCause ? ` (${r.deathCause})` : ''}`],
