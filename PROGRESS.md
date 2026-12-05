@@ -363,7 +363,7 @@ Modos e menu
 
 ## Resultado da última validação
 
-`npm run validate` (suíte completa, Electron real headless + app empacotado): **86/86 checagens passaram**.
+`npm run validate` (suíte completa, Electron real headless + app empacotado): **125/125 checagens passaram**.
 
 | fase | checagens | destaque |
 |---|---|---|
@@ -372,5 +372,8 @@ Modos e menu
 | track — pista forçada + mortes | 13 | mortes controladas A/B ("Save me!" pulado só no no-coin) |
 | seed — determinismo | 6 | 30 / 60 / sem limite (medido 25,7 / 58,3 / 416,9 fps): 14 chunks idênticos; controle sem seed diverge |
 | modes — menu e modos | 16 | só pela interface (F1, cliques, R); LiveSplit mudo fora da run válida; adulteração detectada |
-| dist — app empacotado | 13 | 1ª execução com download + verificação; reparo; recon em versão nova com aviso no overlay |
+| dist — app empacotado | 14 | 1ª execução com download + verificação; reparo; recon em versão nova com aviso no overlay; LiveSplit One conecta no app empacotado |
 | runs — arquivos `.trrun` | 15 | válida / treino / trecho forçado / editado / sem assinatura; visualizador no menu |
+| hitbox — traseira dos trens | 9 | só o último vagão é aparado; selo "Modified by TR"; desligar restaura |
+| streamer — Streamer Mode | 12 | linha nativa na engrenagem; ON sem Save me/prancha; OFF com os dois |
+| lso — LiveSplit One overlay | 17 | conexão automática; layout compacto na 1ª execução; tamanho P/M/G; layout do usuário preservado; F3/F4 |
