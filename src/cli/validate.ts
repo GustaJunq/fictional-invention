@@ -670,8 +670,12 @@ async function phaseDist() {
     check('Dist first run: files verified (SHA-256 manifest, integrity ok)', !!lo.integrity?.ok && fs.existsSync(path.join(cache, 'builds', builds[0], '.integrity.json')) && /^[0-9a-f]{64}$/.test(lo.game?.codeHash ?? ''), JSON.stringify({ ok: lo.integrity?.ok, codeHash: lo.game?.codeHash?.slice(0, 12) }));
     check('Dist first run: recon ran inside the packaged app (sandboxed deobfuscation)', lo.recon?.total === 33 && lo.recon.missing.length === 0 && lo.recon.ambiguous.length === 0, JSON.stringify(lo.recon));
     check('Dist: client version reported from the package', lo.client?.name === 'ThirdRail' && /^\d+\.\d+\.\d+/.test(lo.client?.version ?? ''), JSON.stringify(lo.client));
-    await sleep(3000); // the update check runs in parallel with the startup
-    check('Dist: auto-update check ran without breaking the app (no release published yet)', ctx.logs.some((l) => /\[update\] checking GitHub Releases/.test(l)), ctx.logs.filter((l) => /\[update\]/.test(l)).slice(0, 3).join(' | '));
+    // Read the updater state from the main process (its log line can be printed before Playwright attaches to stdout).
+    const upd = await ctx.app.evaluate(async () => {
+      for (let i = 0; i < 40; i++) { const u = (globalThis as any).__thirdrailUpdate; if (u && !['not-started', 'checking'].includes(u.phase)) return u; await new Promise((r) => setTimeout(r, 250)); }
+      return (globalThis as any).__thirdrailUpdate;
+    });
+    check('Dist: auto-update check ran without breaking the app (no release published yet)', !!upd && upd.phase !== 'not-started' && upd.phase !== 'disabled' && upd.phase !== 'unavailable', JSON.stringify(upd));
     const lsoOk = await ctx.app.evaluate(async () => {
       for (let i = 0; i < 120; i++) { const l = (globalThis as any).__thirdrailLso; if (l?.status === 'connected') return 'connected'; await new Promise((r) => setTimeout(r, 500)); }
       return (globalThis as any).__thirdrailLso?.status ?? 'none';
@@ -1040,8 +1044,9 @@ async function phaseLso() {
     check('LSO overlay: the game uses the whole window', gw === contentW, `game innerWidth=${gw}, window ${contentW}`);
     check('LSO overlay: bottom-right corner, medium timer-shaped box (300x110)', b.visible && b.width === 300 && b.height === 110 && b.x === contentW - 312 && b.y === contentH - 122, JSON.stringify(b));
     // compact layout written into LiveSplit One's own storage on first run
-    const storedLayout = () => app.evaluate(async () => (globalThis as any).__thirdrailLso.view.webContents.executeJavaScript(
-      `new Promise((res) => { const r = indexedDB.open('LiveSplit', 2); r.onsuccess = () => { const g = r.result.transaction('settings').objectStore('settings').get('layout'); g.onsuccess = () => { res(g.result ? JSON.stringify(g.result) : null); r.result.close(); }; }; })`, true));
+    // (bounded: a LiveSplit One page that is reloading may never answer executeJavaScript)
+    const storedLayout = () => Promise.race([sleep(8000).then(() => 'TIMEOUT'), app.evaluate(async () => (globalThis as any).__thirdrailLso.view.webContents.executeJavaScript(
+      `new Promise((res) => { const r = indexedDB.open('LiveSplit', 2); r.onsuccess = () => { const g = r.result.transaction('settings').objectStore('settings').get('layout'); g.onsuccess = () => { res(g.result ? JSON.stringify(g.result) : null); r.result.close(); }; }; })`, true))]);
     const lay0 = await storedLayout();
     check('LSO compact layout: first run writes a Timer-only layout as tall as the box', lay0 === JSON.stringify({ components: [{ Timer: { height: 110 } }], general: {} }) && (await lsoStatus()) === 'connected', String(lay0));
     const ui = await lsoUi();
@@ -1114,8 +1119,8 @@ async function phaseLso() {
       && lay1 === JSON.stringify({ components: [{ Timer: { height: 150 } }], general: {} }) && (await lsoStatus()) === 'connected', JSON.stringify({ tl, lay1 }));
     // a layout the user made (F4) is never overwritten by a size change...
     const custom = JSON.stringify({ components: [{ Title: {} }, { Timer: { height: 50 } }], general: {} });
-    await app.evaluate(async (_e, c) => (globalThis as any).__thirdrailLso.view.webContents.executeJavaScript(
-      "new Promise((res) => { const r = indexedDB.open('LiveSplit', 2); r.onsuccess = () => { const tx = r.result.transaction('settings', 'readwrite'); tx.objectStore('settings').put(" + c + ", 'layout'); tx.oncomplete = () => { res(1); r.result.close(); }; }; })", true), custom);
+    await Promise.race([sleep(8000), app.evaluate(async (_e, c) => (globalThis as any).__thirdrailLso.view.webContents.executeJavaScript(
+      "new Promise((res) => { const r = indexedDB.open('LiveSplit', 2); r.onsuccess = () => { const tx = r.result.transaction('settings', 'readwrite'); tx.objectStore('settings').put(" + c + ", 'layout'); tx.oncomplete = () => { res(1); r.result.close(); }; }; })", true), custom)]);
     await page.evaluate(() => (window as any).thirdrailNative.setLiveSplitOneOverlay({ size: 'S' }));
     await waitConnected();
     const lay2 = await storedLayout();
@@ -1134,8 +1139,16 @@ async function phaseLso() {
   }
 }
 
+// Playwright auto-dismisses beforeunload dialogs; when the page already went away it rejects internally
+// ("No dialog is showing") with nobody to catch it. That race is harmless: log it instead of dying.
+process.on('unhandledRejection', (e) => {
+  if (/handleJavaScriptDialog/.test(String(e))) { console.log(`  (ignored dialog race: ${String(e).split('\n')[0]})`); return; }
+  console.error('unhandled rejection:', e);
+  check('unhandled rejection', false, String(e));
+});
+
 (async () => {
-  const phases: [string, () => Promise<void>][] = [['1', phase1], ['ls', phaseLiveSplit], ['track', phaseTrack], ['seed', phaseSeed], ['modes', phaseModes], ['dist', phaseDist], ['runs', phaseRuns], ['hitbox', phaseHitbox], ['streamer', phaseStreamer], ['lso', phaseLso]];
+  const phases:[string, () => Promise<void>][] = [['1', phase1], ['ls', phaseLiveSplit], ['track', phaseTrack], ['seed', phaseSeed], ['modes', phaseModes], ['dist', phaseDist], ['runs', phaseRuns], ['hitbox', phaseHitbox], ['streamer', phaseStreamer], ['lso', phaseLso]];
   for (const [name, fn] of phases) {
     if (!wants(name)) continue;
     try { await fn(); } catch (e) { check(`phase ${name} crashed`, false, String(e)); }

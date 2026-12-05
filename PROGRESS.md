@@ -187,22 +187,31 @@ arquivo do jogo, código do client presente, `app-update.yml` presente).
 O passo `check-package` falhou nesse workflow por um bug do próprio script (no Windows a listagem do asar
 usa `\`), corrigido depois da tag: as próximas versões rodam com a checagem corrigida.
 
-### LiveSplit One dentro do ThirdRail (overlay) 🚧 (falta a suíte completa)
+### LiveSplit One dentro do ThirdRail (overlay, layout compacto) ✅
 - A janela é uma `BaseWindow` com o jogo ocupando **a janela inteira** e o **LiveSplit One oficial**
-  (one.livesplit.org, sessão própria) **por cima, num canto** (overlay; padrão inferior direito, 300×260).
+  (one.livesplit.org, sessão própria) **por cima, num canto** (padrão inferior direito).
+- **Layout compacto só com o timer**: na 1ª execução o ThirdRail grava no LiveSplit One um layout com um
+  único componente Timer da altura da caixa (`{"components":[{"Timer":{"height":110}}]}`) e recarrega a
+  página. Mudou o tamanho no F1 → o layout acompanha, **desde que ainda seja o do ThirdRail**: um layout
+  que você editou (F4) nunca é sobrescrito. F1 → "Layout compacto (só o timer)" reaplica por cima.
 - Overlay = só o timer: página transparente, botões/barra lateral/avisos escondidos por CSS e a opção
   "Show Control Buttons" do LiveSplit One desligada automaticamente (o ThirdRail controla o timer).
 - **F3** mostra/esconde o overlay (escondido → volta o timerzinho do canto). **F4** abre o LiveSplit One
   completo, grande e centralizado, para editar splits/layout; F4 de novo volta ao overlay.
-- F1 → "Timer — LiveSplit One": canto (4), tamanho (P 240×200 / M 300×260 / G 380×340), opacidade.
+- F1 → "Timer — LiveSplit One": canto (4), tamanho (P 220×80 / M 300×110 / G 400×150), opacidade,
+  timer do canto (auto/sempre/nunca), "Pausar o timer quando o jogo pausar" (desligada por padrão).
 - Conexão automática: servidor WebSocket local `ws://127.0.0.1:16836`; o ThirdRail dirige o diálogo do
   LiveSplit One (Settings → Server Connection → Connect → OK). Protocolo verificado no app ao vivo:
   `{"command":"start"|"pause"|"resume"|"reset"}` → eventos `Started/Paused/Resumed/Reset`. Com a tela
   Settings aberta ele recusa comandos ("Busy"), por isso a automação sempre fecha com OK.
+- O LiveSplit One só cria o armazenamento (IndexedDB) depois que as configurações são salvas pela 1ª vez,
+  então o layout compacto da 1ª execução é gravado logo depois da conexão automática.
+- O aviso "sair com alterações não salvas?" do LiveSplit One é bloqueado só nas recargas do próprio
+  ThirdRail (troca de layout) — sem isso a recarga travava.
 - Os mesmos comandos vão para o LiveSplit de desktop (TCP), se conectado.
-- Nova opção F1: "Pausar o timer quando o jogo pausar" (desligada por padrão).
-- Clicar no overlay tira o foco do jogo e o jogo se pausa sozinho (comportamento original dele).
-- Validado: fase `lso` 14/14. **Pendente:** suíte completa com a janela nova.
+- Pausa: o botão de pausa do jogo funciona (e clicar fora do jogo também pausa, comportamento original).
+  O timer continua correndo na pausa, como manda a regra de speedrun, a não ser que a opção acima esteja ligada.
+- Validado: fase `lso` 17/17 (inclui gravação na 1ª execução, troca de tamanho, layout do usuário preservado).
 
 ### Streamer Mode (painel de configurações do jogo) ✅
 - Linha nativa **"Streamer Mode — On/Off"** no painel da **engrenagem do jogo** (não no F1), criada com a
@@ -320,6 +329,15 @@ Instalação e wrapper
 - [ ] Nenhum anúncio, nenhum popup; jogo funciona sem internet depois do 1º download (`--offline`).
 - [ ] FPS acima da taxa do monitor no contador (canto inferior esquerdo). Testar `--vsync` e o limite no menu.
 - [ ] Input: setas/WASD/Space respondem sem atraso perceptível com FPS destravado.
+
+LiveSplit One (dentro do ThirdRail)
+- [ ] 1ª execução: timer grande no canto inferior direito, só os números, fundo do jogo visível em volta.
+- [ ] HUD mostra "LiveSplit One: conectado"; play → timer começa; morte/moeda → para; F2 → zera.
+- [ ] F1 → mudar canto e tamanho (P/M/G): o timer acompanha e continua conectado.
+- [ ] F4 → LiveSplit One completo no meio da tela: carregar seus splits (.lss), mudar o layout; F4 volta.
+      Depois de mudar o layout, trocar o tamanho no F1 não deve apagar o seu layout.
+- [ ] F3 esconde/mostra. Fechar e abrir o client: canto/tamanho/layout continuam.
+- [ ] Ver se o timer fica legível na stream (OBS capturando a janela do ThirdRail).
 
 LiveSplit (com Control → Start TCP Server)
 - [ ] HUD mostra "LiveSplit: conectado".

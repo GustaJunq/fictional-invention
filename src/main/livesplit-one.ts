@@ -164,6 +164,9 @@ export class LiveSplitOnePanel {
     ses.setPermissionRequestHandler((_wc, perm, cb) => cb(perm === 'clipboard-sanitized-write'));
     this.view.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
     this.view.webContents.on('will-navigate', (e, u) => { if (!u.startsWith(LSO_URL)) e.preventDefault(); });
+    // LiveSplit One asks "leave with unsaved changes?" on unload. The only unloads here are ThirdRail's own
+    // reloads (new layout) and app exit; splits are saved by LSO itself, so never block on that prompt.
+    this.view.webContents.on('will-prevent-unload', (e) => e.preventDefault());
 
     this.port = await this.listen(LSO_DEFAULT_PORT).catch(() => this.listen(0));
     this.log(`[livesplit-one] server on ${this.url()}`);
@@ -199,6 +202,9 @@ export class LiveSplitOnePanel {
     if (this.connectTimer) clearTimeout(this.connectTimer);
     this.log('[livesplit-one] connected');
     this.setStatus('connected');
+    // On a fresh profile LiveSplit One creates its storage only when settings are first saved (the auto-connect's
+    // OK), so the first-run compact layout can only be written now. It reloads the page; the connection comes back.
+    if (this.layoutPolicy && !this.layoutPolicy.applied()) setTimeout(() => { void this.maybeWriteCompactLayout(); }, 800);
     s.on('message', (d) => {
       const m = String(d);
       this.received.push(m);
@@ -219,7 +225,7 @@ export class LiveSplitOnePanel {
       let r = 'error';
       const wasOverlay = this.mode === 'overlay';
       if (wasOverlay && this.cssKey) { await this.view.webContents.removeInsertedCSS(this.cssKey).catch(() => {}); this.cssKey = null; }
-      try { r = await this.view.webContents.executeJavaScript(connectScript(this.url()), true); } catch (e) { r = String(e); }
+      r = (await this.js<string>(connectScript(this.url()), 20000)) ?? 'timeout';
       if (wasOverlay) await this.applyCss();
       this.log(`[livesplit-one] auto-connect: ${r}`);
       // give the socket a moment; if it did not arrive, tell the user how to connect by hand
@@ -239,8 +245,8 @@ export class LiveSplitOnePanel {
     const want = JSON.stringify(compactLayout(pol.height()));
     let stored: string | null = null;
     try {
-      const r = await wc.executeJavaScript(IDB(`const g = db.transaction('settings').objectStore('settings').get('layout'); g.onsuccess = () => { res({ layout: g.result === undefined ? null : JSON.stringify(g.result) }); db.close(); };`), true);
-      if (r?.notReady || r?.error) return false; // LiveSplit One has not created its storage yet: next load
+      const r = await this.js(IDB(`const g = db.transaction('settings').objectStore('settings').get('layout'); g.onsuccess = () => { res({ layout: g.result === undefined ? null : JSON.stringify(g.result) }); db.close(); };`));
+      if (!r || r.notReady || r.error) return false; // storage not created yet / page busy: tried again later
       stored = r.layout;
     } catch { return false; }
     const ours = stored !== null && stored === pol.lastJson();
@@ -248,12 +254,14 @@ export class LiveSplitOnePanel {
     if (!write || stored === want) { this.forceCompact = false; return false; }
     this.forceCompact = false;
     try {
-      const r = await wc.executeJavaScript(IDB(`const tx = db.transaction('settings', 'readwrite'); tx.objectStore('settings').put(${want}, 'layout'); tx.oncomplete = () => { res({ ok: true }); db.close(); }; tx.onerror = () => res({ error: String(tx.error) });`), true);
+      const r = await this.js(IDB(`const tx = db.transaction('settings', 'readwrite'); tx.objectStore('settings').put(${want}, 'layout'); tx.oncomplete = () => { res({ ok: true }); db.close(); }; tx.onerror = () => res({ error: String(tx.error) });`));
       if (!r?.ok) { this.log('[livesplit-one] compact layout not written', r); return false; }
     } catch (e) { this.log('[livesplit-one] compact layout failed', e); return false; }
     pol.markApplied(want);
     this.log(`[livesplit-one] compact layout written (timer height ${pol.height()}), reloading`);
     this.sock?.close();
+    // keep LSO's "unsaved changes" beforeunload prompt out of our own reload (capture listeners run first)
+    await this.js(`window.addEventListener('beforeunload', (e) => e.stopImmediatePropagation(), true); window.onbeforeunload = null; 1`, 1000);
     wc.reload();
     return true;
   }
@@ -262,6 +270,16 @@ export class LiveSplitOnePanel {
   async refreshCompactLayout(force = false) {
     if (force) this.forceCompact = true;
     await this.maybeWriteCompactLayout();
+  }
+
+  /** executeJavaScript that can never hang (a page that is reloading may never answer). */
+  private js<T = any>(code: string, ms = 5000): Promise<T | undefined> {
+    const wc = this.view.webContents;
+    if (wc.isDestroyed()) return Promise.resolve(undefined);
+    return Promise.race([
+      wc.executeJavaScript(code, true).catch(() => undefined),
+      new Promise<undefined>((r) => setTimeout(() => r(undefined), ms)),
+    ]);
   }
 
   private async showOffline() {

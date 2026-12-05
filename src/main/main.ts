@@ -163,14 +163,19 @@ async function startup(send: (p: Progress) => void): Promise<StartupResult> {
   };
 }
 
+/** Updater state, readable from the main process (diagnostics / tests). */
+const updateState: { phase: string; detail: string } = { phase: 'not-started', detail: '' };
+(globalThis as any).__thirdrailUpdate = updateState;
+const setUpdate = (phase: string, detail = '') => { updateState.phase = phase; updateState.detail = detail; };
+
 function setupAutoUpdate(win: BaseWindow) {
-  if (!app.isPackaged || flag('no-update')) { console.log('[update] disabled (dev build or --no-update)'); return; }
+  if (!app.isPackaged || flag('no-update')) { setUpdate('disabled'); console.log('[update] disabled (dev build or --no-update)'); return; }
   // require (not import()): electron-updater is CommonJS and exposes autoUpdater
   // through a getter that Node's ESM/CJS interop does not see.
   let autoUpdater: import('electron-updater').AppUpdater;
   try {
     autoUpdater = (require('electron-updater') as typeof import('electron-updater')).autoUpdater;
-  } catch (e) { console.log('[update] unavailable', e); return; }
+  } catch (e) { setUpdate('unavailable', String(e)); console.log('[update] unavailable', e); return; }
   {
     const tag = (m: unknown) => `[update] ${typeof m === 'string' ? m : JSON.stringify(m)}`;
     autoUpdater.logger = {
@@ -178,9 +183,10 @@ function setupAutoUpdate(win: BaseWindow) {
       error: (m: unknown) => console.log(tag(m)), debug: () => {},
     };
     autoUpdater.autoDownload = true;
+    setUpdate('checking', app.getVersion());
     console.log(`[update] checking GitHub Releases (current ${app.getVersion()})`);
-    autoUpdater.on('error', (e) => console.log('[update] error', e?.message ?? e));
-    autoUpdater.on('update-not-available', (i) => console.log('[update] up to date', i?.version ?? ''));
+    autoUpdater.on('error', (e) => { setUpdate('error', String(e?.message ?? e)); console.log('[update] error', e?.message ?? e); });
+    autoUpdater.on('update-not-available', (i) => { setUpdate('up-to-date', i?.version ?? ''); console.log('[update] up to date', i?.version ?? ''); });
     autoUpdater.on('update-available', (i) => console.log('[update] available', i.version));
     autoUpdater.on('update-downloaded', async (i) => {
       const r = await dialog.showMessageBox(win, {
@@ -190,7 +196,7 @@ function setupAutoUpdate(win: BaseWindow) {
       if (r.response === 0) autoUpdater.quitAndInstall();
     });
     autoUpdater.checkForUpdates()
-      .then((r) => { if (!r) console.log('[update] no check performed (updater inactive on this platform/package)'); })
+      .then((r) => { if (!r) { setUpdate('inactive', 'updater inactive on this platform/package'); console.log('[update] no check performed (updater inactive on this platform/package)'); } })
       .catch((e) => console.log('[update] check failed', e?.message ?? e));
   }
 }
