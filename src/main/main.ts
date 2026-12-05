@@ -9,7 +9,7 @@
  *    isolated session where every outgoing http(s) request is blocked
  *  - auto-update from GitHub Releases (installed app only)
  */
-import { app, BrowserWindow, dialog, ipcMain, Menu, net, protocol, session } from 'electron';
+import { app, BaseWindow, BrowserWindow, dialog, ipcMain, Menu, net, protocol, session, WebContentsView } from 'electron';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { ensureBuild, currentBuild, BuildInfo, FetchLike, repairFiles, reconDir, deobfuscateBuild, DeobSandbox } from '../core/build-cache';
@@ -18,6 +18,7 @@ import { readManifest, verifyBuild, writeManifest, VerifyResult } from '../core/
 import { readRecon, reconSummary, runRecon } from '../core/recon';
 import { LiveSplitClient, liveSplitTarget } from './livesplit';
 import { installRunFiles } from './runs';
+import { LiveSplitOnePanel } from './livesplit-one';
 
 const argv = process.argv;
 const flag = (name: string) => argv.includes(`--${name}`) || process.env[`THIRDRAIL_${name.toUpperCase().replace(/-/g, '_')}`] === '1';
@@ -56,7 +57,7 @@ protocol.registerSchemesAsPrivileged([{
 
 const GAME_PARTITION = 'persist:thirdrail';
 const statePath = () => path.join(app.getPath('userData'), 'thirdrail-state.json');
-function readState(): { lastGameVersion?: string } {
+function readState(): { lastGameVersion?: string; livesplitOnePanel?: boolean } {
   try { return JSON.parse(fs.readFileSync(statePath(), 'utf8')); } catch { return {}; }
 }
 function writeState(s: object) {
@@ -161,7 +162,7 @@ async function startup(send: (p: Progress) => void): Promise<StartupResult> {
   };
 }
 
-function setupAutoUpdate(win: BrowserWindow) {
+function setupAutoUpdate(win: BaseWindow) {
   if (!app.isPackaged || flag('no-update')) { console.log('[update] disabled (dev build or --no-update)'); return; }
   // require (not import()): electron-updater is CommonJS and exposes autoUpdater
   // through a getter that Node's ESM/CJS interop does not see.
@@ -201,32 +202,70 @@ async function main() {
 
   const size = arg('window')?.split('x').map(Number);
   const gameSes = session.fromPartition(GAME_PARTITION);
-  const win = new BrowserWindow({
+  // Window = the game (left) + LiveSplit One (right panel). A BaseWindow with two views:
+  // a BrowserWindow's own page always fills the window, so it could not make room for the panel.
+  const win = new BaseWindow({
     width: size?.[0] || 1280, height: size?.[1] || 800, backgroundColor: '#0b111b', title: 'ThirdRail',
     icon: path.join(__dirname, '..', '..', 'resources', 'icon.png'),
     autoHideMenuBar: true, show: true,
+  });
+  const gameView = new WebContentsView({
     webPreferences: {
       partition: GAME_PARTITION,
       contextIsolation: true, sandbox: true, nodeIntegration: false, backgroundThrottling: false, spellcheck: false,
       preload: path.join(__dirname, 'preload.js'),
     },
   });
+  gameView.setBackgroundColor('#0b111b');
+  win.contentView.addChildView(gameView);
+  const game = gameView.webContents;
 
-  // ---------- LiveSplit (TCP server component) ----------
+  // ---------- LiveSplit One panel ----------
+  const PANEL_WIDTH = 340;
+  const lso = flag('no-livesplit-one') || arg('livesplit-one') === 'off' ? null : new LiveSplitOnePanel();
+  let panelVisible = lso ? readState().livesplitOnePanel !== false : false;
+  const layout = () => {
+    const [w, h] = win.getContentSize();
+    const pw = lso && panelVisible ? Math.min(PANEL_WIDTH, Math.max(0, w - 320)) : 0;
+    gameView.setBounds({ x: 0, y: 0, width: w - pw, height: h });
+    if (lso) {
+      lso.view.setVisible(panelVisible);
+      lso.view.setBounds({ x: w - pw, y: 0, width: pw, height: h });
+    }
+  };
+  if (lso) {
+    win.contentView.addChildView(lso.view);
+    app.on('before-quit', () => lso.stop());
+  }
+  layout();
+  win.on('resize', layout);
+  const togglePanel = () => {
+    if (!lso) return;
+    panelVisible = !panelVisible;
+    writeState({ ...readState(), livesplitOnePanel: panelVisible });
+    layout();
+    pushStatus();
+  };
+
+  // ---------- LiveSplit: desktop (TCP server component) and/or LiveSplit One ----------
   const lsTarget = liveSplitTarget(argv);
   const livesplit = lsTarget ? new LiveSplitClient(lsTarget.host, lsTarget.port) : null;
   let lsStatus: [string, string] = livesplit ? ['disconnected', `${lsTarget!.host}:${lsTarget!.port}`] : ['disabled', ''];
-  const pushStatus = () => { if (!win.isDestroyed()) win.webContents.send('thirdrail:livesplit-status', ...lsStatus); };
+  const lsoState = () => ({ status: lso ? lso.status : 'disabled', detail: lso ? lso.url() : '', panelVisible });
+  const pushStatus = () => { if (!game.isDestroyed()) game.send('thirdrail:livesplit-status', lsStatus[0], lsStatus[1], lsoState()); };
   if (livesplit) {
     livesplit.onStatus = (s, d) => { lsStatus = [s, d]; pushStatus(); };
     livesplit.start();
     app.on('before-quit', () => livesplit.stop());
   }
+  if (lso) lso.onStatus = () => pushStatus();
   ipcMain.on('thirdrail:livesplit', (e, cmd: unknown) => {
-    if (e.sender !== win.webContents || typeof cmd !== 'string') return;
+    if (e.sender !== game || typeof cmd !== 'string') return;
     livesplit?.send(cmd);
+    lso?.send(cmd);
   });
-  ipcMain.on('thirdrail:livesplit-status?', (e) => { if (e.sender === win.webContents) pushStatus(); });
+  ipcMain.on('thirdrail:livesplit-status?', (e) => { if (e.sender === game) pushStatus(); });
+  ipcMain.on('thirdrail:toggle-livesplit-one', (e) => { if (e.sender === game) togglePanel(); });
 
   // ---------- startup screen ----------
   let result: StartupResult | null = null;
@@ -245,10 +284,10 @@ async function main() {
   let lastProgress: Progress = { step: 'version', title: 'Preparando…' };
   const send = (p: Progress) => {
     lastProgress = { ...lastProgress, ...p };
-    if (!win.isDestroyed()) win.webContents.send('thirdrail:firstrun', lastProgress);
+    if (!game.isDestroyed()) game.send('thirdrail:firstrun', lastProgress);
   };
   ipcMain.on('thirdrail:firstrun-ready', () => send({ step: lastProgress.step }));
-  installRunFiles(win, () => result);
+  installRunFiles(game, win, () => result);
 
   // Block everything from the game session that is not the local build (ads, analytics, beacons, portal).
   const blocked = new Set<string>();
@@ -260,19 +299,28 @@ async function main() {
     cb({ cancel: true });
   });
   gameSes.setPermissionRequestHandler((_wc, _perm, cb) => cb(false));
-  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-  win.webContents.on('will-navigate', (e, url) => { if (!/^(thirdrail|file):/.test(url)) e.preventDefault(); });
-  win.webContents.on('before-input-event', (e, input) => {
+  game.setWindowOpenHandler(() => ({ action: 'deny' }));
+  game.on('will-navigate', (e, url) => { if (!/^(thirdrail|file):/.test(url)) e.preventDefault(); });
+  // Window keys work from both views (game and LiveSplit One panel).
+  const keys = (wc: Electron.WebContents) => wc.on('before-input-event', (e, input) => {
     if (input.type !== 'keyDown') return;
     if (input.key === 'F11') { win.setFullScreen(!win.isFullScreen()); e.preventDefault(); }
-    if (input.key === 'F12' || (input.control && input.shift && input.key.toLowerCase() === 'i')) { win.webContents.toggleDevTools(); e.preventDefault(); }
+    if (input.key === 'F3') { togglePanel(); e.preventDefault(); }
+    if (input.key === 'F12' || (input.control && input.shift && input.key.toLowerCase() === 'i')) { wc.toggleDevTools(); e.preventDefault(); }
   });
-  win.webContents.on('console-message', (details) => {
+  keys(game);
+  game.on('console-message', (details) => {
     const d = details as unknown as { message?: string; level?: string };
     if (flag('verbose') || (d.message ?? '').startsWith('[thirdrail]')) console.log(`[page:${d.level ?? ''}]`, d.message);
   });
+  if (lso) {
+    keys(lso.view.webContents);
+    void lso.start({ proxy: process.env.HTTPS_PROXY && !app.isPackaged ? process.env.HTTPS_PROXY : undefined });
+  }
+  // Tests / diagnostics: reach the panel from the main process.
+  (globalThis as any).__thirdrailLso = lso;
 
-  await win.loadFile(path.join(__dirname, '..', 'ui', 'firstrun.html'));
+  await game.loadFile(path.join(__dirname, '..', 'ui', 'firstrun.html'));
   setupAutoUpdate(win);
 
   const run = async () => {
@@ -290,7 +338,7 @@ async function main() {
         return new Response(r.body as BodyInit, { status: r.status, headers: r.headers });
       });
     }
-    await win.loadURL('thirdrail://game/index.html');
+    await game.loadURL('thirdrail://game/index.html');
     win.setTitle(`ThirdRail ${app.getVersion()} — jogo ${result.build.versionId.slice(0, 8)}`);
   };
   ipcMain.on('thirdrail:firstrun-retry', () => { void run(); });

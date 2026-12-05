@@ -25,11 +25,13 @@ contextBridge.exposeInMainWorld('thirdrailNative', {
     list: () => ipcRenderer.invoke('thirdrail:runs-list'),
     open: (name?: string) => ipcRenderer.invoke('thirdrail:run-open', name),
   },
+  /** Shows / hides the LiveSplit One panel (same as F3). */
+  toggleLiveSplitOne(): void { ipcRenderer.send('thirdrail:toggle-livesplit-one'); },
   livesplit(cmd: string): void {
     if (typeof cmd === 'string' && ALLOWED.has(cmd)) ipcRenderer.send('thirdrail:livesplit', cmd);
   },
-  onLiveSplitStatus(cb: (status: string, detail: string) => void): void {
-    ipcRenderer.on('thirdrail:livesplit-status', (_e, status: string, detail: string) => cb(status, detail));
+  onLiveSplitStatus(cb: (status: string, detail: string, one?: { status: string; detail: string; panelVisible: boolean }) => void): void {
+    ipcRenderer.on('thirdrail:livesplit-status', (_e, status: string, detail: string, one) => cb(status, detail, one));
     ipcRenderer.send('thirdrail:livesplit-status?');
   },
 });

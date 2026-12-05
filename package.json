@@ -20,6 +20,7 @@
   "devDependencies": {
     "@electron/asar": "^4.3.4",
     "@types/node": "^26.6.11",
+    "@types/ws": "^8.18.2",
     "electron": "^45.5.0",
     "electron-builder": "^26.18.0",
     "esbuild": "^0.28.2",
@@ -28,7 +29,8 @@
   },
   "dependencies": {
     "electron-updater": "^6.8.11",
-    "webcrack": "^2.16.0"
+    "webcrack": "^2.16.0",
+    "ws": "^8.23.1"
   },
   "productName": "ThirdRail",
   "author": {

@@ -11,6 +11,7 @@
  *   npm run validate -- --phase=runs    # .trrun recording, validity, signature, CLI + in-client viewer
  *   npm run validate -- --phase=hitbox  # "Modified by TR" precise train rear
  *   npm run validate -- --phase=streamer # Streamer Mode row in the game Settings panel
+ *   npm run validate -- --phase=lso     # LiveSplit One panel inside ThirdRail (needs internet)
  *
  * On Linux without a display it re-executes itself under xvfb-run. WebGL then
  * runs on SwiftShader (--software-gl), so FPS numbers are not representative.
@@ -58,12 +59,14 @@ async function launch(extraArgs: string[] = ['--vsync'], profile = 'profile'): P
   const electronPath = require('electron') as unknown as string;
   const profileDir = path.join(outDir, profile);
   fs.rmSync(profileDir, { recursive: true, force: true });
-  const args = [root, '--software-gl', '--offline', `--profile=${profileDir}`, ...extraArgs];
+  // The LiveSplit One panel (internet + narrower game view) is only on in the phases that test it ('+lso').
+  const withLso = extraArgs.includes('+lso');
+  const args = [root, '--software-gl', '--offline', `--profile=${profileDir}`, ...extraArgs.filter((a) => a !== '+lso'), ...(withLso ? [] : ['--no-livesplit-one'])];
   if (process.platform === 'linux' && process.getuid?.() === 0) args.unshift('--no-sandbox');
   const app = await electron.launch({ executablePath: electronPath, args, env: { ...process.env, NODE_OPTIONS: '' }, timeout: 60000 });
   const logs: string[] = [];
   const errors: string[] = [];
-  let page = await app.firstWindow();
+  let page = await gamePage(app);
   page.on('console', (m) => {
     const t = m.text();
     logs.push(`${m.type()}: ${t}`);
@@ -79,6 +82,16 @@ async function launch(extraArgs: string[] = ['--vsync'], profile = 'profile'): P
   return { app, page, logs, errors };
 }
 
+/** The game view's page (startup screen file:// or the game thirdrail://), never the LiveSplit One panel. */
+async function gamePage(app: ElectronApplication): Promise<Page> {
+  await app.firstWindow();
+  for (const t = Date.now(); Date.now() - t < 60000; await sleep(200)) {
+    const p = app.windows().find((w) => /^(thirdrail|file):/.test(w.url()));
+    if (p) return p;
+  }
+  throw new Error('game view not found');
+}
+
 async function closeApp(ctx: Ctx) {
   await Promise.race([ctx.app.close().catch(() => {}), sleep(8000)]);
   try { ctx.app.process().kill('SIGKILL'); } catch { /* already gone */ }
@@ -91,12 +104,17 @@ async function waitGameIdle(ctx: Ctx) {
   }, undefined, { timeout: 180000, polling: 500 });
 }
 
-/** Screenshot via webContents.capturePage (Playwright's own waits on fonts/animations). */
-async function screenshot(ctx: Ctx, name: string) {
+/**
+ * Screenshot via webContents.capturePage (Playwright's own waits on fonts/animations).
+ * which: the game view (default) or the LiveSplit One panel.
+ */
+async function screenshot(ctx: Ctx, name: string, which: 'game' | 'lso' = 'game') {
   fs.mkdirSync(outDir, { recursive: true });
-  const b64 = await ctx.app.evaluate(async ({ BrowserWindow }) =>
-    (await (BrowserWindow.getAllWindows().find((w) => w.isVisible()) ?? BrowserWindow.getAllWindows()[0]).webContents.capturePage()).toPNG().toString('base64'));
-  fs.writeFileSync(path.join(outDir, name), Buffer.from(b64, 'base64'));
+  const b64 = await ctx.app.evaluate(async ({ webContents }, w) => {
+    const wc = webContents.getAllWebContents().find((c) => (w === 'lso' ? /livesplit\.org/ : /^(thirdrail|file):/).test(c.getURL()));
+    return wc ? (await wc.capturePage()).toPNG().toString('base64') : '';
+  }, which);
+  if (b64) fs.writeFileSync(path.join(outDir, name), Buffer.from(b64, 'base64'));
 }
 
 function saveLogs(ctx: Ctx, name: string) {
@@ -602,7 +620,7 @@ async function launchPackaged(profile: string, extra: string[]): Promise<Ctx> {
   const errors: string[] = [];
   app.process().stdout?.on('data', (d) => logs.push(`main: ${String(d).trim()}`));
   app.process().stderr?.on('data', (d) => logs.push(`main-err: ${String(d).trim()}`));
-  const page = await app.firstWindow();
+  const page = await gamePage(app);
   page.on('console', (m) => { logs.push(`${m.type()}: ${m.text()}`); if (m.type() === 'error' && !IGNORED_ERRORS.some((r) => r.test(m.text()))) errors.push(m.text()); });
   page.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`));
   return { app, page, logs, errors };
@@ -610,14 +628,15 @@ async function launchPackaged(profile: string, extra: string[]): Promise<Ctx> {
 
 async function waitGamePage(ctx: Ctx, timeoutMs: number, onTick?: (st: any) => Promise<void>) {
   const t0 = Date.now();
-  while (!ctx.app.windows()[0]?.url().startsWith('thirdrail://')) {
+  const view = () => ctx.app.windows().find((w) => /^(thirdrail|file):/.test(w.url()));
+  while (!view()?.url().startsWith('thirdrail://')) {
     if (Date.now() - t0 > timeoutMs) throw new Error('game page never opened');
-    const st = await ctx.app.windows()[0]?.evaluate(() => (window as any).__firstRunState?.()).catch(() => null);
+    const st = await view()?.evaluate(() => (window as any).__firstRunState?.()).catch(() => null);
     if (st?.error) throw new Error(`startup error: ${st.error}`);
     if (onTick) await onTick(st);
     await sleep(500);
   }
-  ctx.page = ctx.app.windows()[0];
+  ctx.page = view()!;
   await waitGameIdle(ctx);
 }
 
@@ -653,6 +672,11 @@ async function phaseDist() {
     check('Dist: client version reported from the package', lo.client?.name === 'ThirdRail' && /^\d+\.\d+\.\d+/.test(lo.client?.version ?? ''), JSON.stringify(lo.client));
     await sleep(3000); // the update check runs in parallel with the startup
     check('Dist: auto-update check ran without breaking the app (no release published yet)', ctx.logs.some((l) => /\[update\] checking GitHub Releases/.test(l)), ctx.logs.filter((l) => /\[update\]/.test(l)).slice(0, 3).join(' | '));
+    const lsoOk = await ctx.app.evaluate(async () => {
+      for (let i = 0; i < 120; i++) { const l = (globalThis as any).__thirdrailLso; if (l?.status === 'connected') return 'connected'; await new Promise((r) => setTimeout(r, 500)); }
+      return (globalThis as any).__thirdrailLso?.status ?? 'none';
+    });
+    check('Dist: LiveSplit One panel loads and connects in the packaged app', lsoOk === 'connected', lsoOk);
     check('Dist first run: no console errors', ctx.errors.length === 0, ctx.errors.slice(0, 3).join(' | '));
   } finally { saveLogs(ctx, 'console-dist-firstrun.log'); await closeApp(ctx); }
 
@@ -980,8 +1004,87 @@ async function phaseStreamer() {
   }
 }
 
+// ---------------------------------------------------------------- LiveSplit One inside ThirdRail
+async function phaseLso() {
+  const ctx = await launch(['--vsync', '+lso', '--livesplit=off'], 'profile-lso');
+  try {
+    const { page, app } = ctx;
+    await waitGameIdle(ctx);
+    await skipTutorial(ctx);
+    const lsoStatus = () => app.evaluate(() => (globalThis as any).__thirdrailLso?.status);
+    const events = () => app.evaluate(() => ((globalThis as any).__thirdrailLso?.received ?? []).filter((m: string) => m.startsWith('{"event"')).map((m: string) => JSON.parse(m).event));
+    const ask = async (command: string) => {
+      const n = await app.evaluate(() => (globalThis as any).__thirdrailLso.received.length);
+      await app.evaluate((_e, c) => (globalThis as any).__thirdrailLso.sendRaw({ command: c }), command);
+      for (let i = 0; i < 20; i++) {
+        await sleep(150);
+        const r = await app.evaluate((_e, k) => (globalThis as any).__thirdrailLso.received.slice(k).find((m: string) => m.startsWith('{"success"')), n);
+        if (r) return JSON.parse(r).success;
+      }
+      return null;
+    };
+    for (let i = 0; i < 120 && (await lsoStatus()) !== 'connected'; i++) await sleep(500);
+    check('LSO: official LiveSplit One loads in the side panel and auto-connects', (await lsoStatus()) === 'connected', String(await lsoStatus()));
+    const geo = await app.evaluate(({ webContents }) => {
+      const all = webContents.getAllWebContents();
+      const g = all.find((c) => /^thirdrail:/.test(c.getURL()));
+      const l = all.find((c) => /livesplit\.org/.test(c.getURL()));
+      return { lso: !!l };
+    });
+    const gw = await page.evaluate(() => innerWidth);
+    const contentW = await app.evaluate(({ BaseWindow }) => BaseWindow.getAllWindows().find((w) => w.isVisible())!.getContentSize()[0]);
+    check('LSO: game view sits next to the panel (not covered)', geo.lso && gw === contentW - 340, `game innerWidth=${gw}, window content ${contentW}`);
+    await sleep(800);
+    const hud = await page.evaluate(() => ({ status: document.getElementById('tr-status')?.textContent, timer: getComputedStyle(document.getElementById('tr-timer')!).display }));
+    check('LSO: HUD says LiveSplit One connected, corner timer hidden', /LiveSplit One: conectado/.test(hud.status ?? '') && hud.timer === 'none', JSON.stringify(hud));
+    await screenshot(ctx, 'lso-panel.png', 'lso');
+    await screenshot(ctx, 'lso-game.png');
+
+    // A real valid run drives LiveSplit One
+    const e0 = (await events()).length;
+    await page.mouse.click(470, 520);
+    await page.waitForFunction(() => (window as any).game.state === 1, undefined, { timeout: 30000 });
+    await sleep(1200);
+    check('LSO: run start -> LiveSplit One Started and Running', (await events()).slice(e0).includes('Started') && (await ask('getCurrentState'))?.state === 'Running', JSON.stringify((await events()).slice(e0)));
+    await page.evaluate(() => (window as any).game.hero.player.die('validate'));
+    await page.waitForFunction(() => (window as any).game.state === 3, undefined, { timeout: 15000 });
+    await sleep(1000);
+    check('LSO: death -> LiveSplit One Paused', (await events()).slice(e0).includes('Paused') && (await ask('getCurrentState'))?.state === 'Paused', JSON.stringify((await events()).slice(e0)));
+    await page.keyboard.press('F2');
+    await sleep(1000);
+    check('LSO: F2 -> LiveSplit One Reset (no blocking question)', (await events()).slice(e0).includes('Reset') && (await ask('getCurrentState'))?.state === 'NotRunning', JSON.stringify((await events()).slice(e0)));
+
+    // In-game pause option
+    await page.evaluate(() => { (window as any).__thirdrail.settings.pauseOnGamePause = true; });
+    const e1 = (await events()).length;
+    await page.keyboard.press('KeyR');
+    await page.waitForFunction(() => (window as any).game.state === 1, undefined, { timeout: 30000 });
+    await page.waitForFunction(() => (window as any).__thirdrail.timer.state === 'running', undefined, { timeout: 10000 });
+    await sleep(800);
+    await page.evaluate(() => (window as any).game.pause());
+    await sleep(800);
+    await page.evaluate(() => (window as any).game.resume(0));
+    await sleep(800);
+    const ev = (await events()).slice(e1);
+    check('LSO: game pause/resume -> LiveSplit One Paused/Resumed (option on)', ev.includes('Paused') && ev.includes('Resumed') && (await ask('getCurrentState'))?.state === 'Running', JSON.stringify(ev));
+
+    // F3 hides / shows the panel
+    await page.keyboard.press('F3');
+    await sleep(800);
+    const hidden = { w: await page.evaluate(() => innerWidth), timer: await page.evaluate(() => getComputedStyle(document.getElementById('tr-timer')!).display) };
+    await page.keyboard.press('F3');
+    await sleep(800);
+    const shown = await page.evaluate(() => innerWidth);
+    check('LSO: F3 hides the panel (full-width game, corner timer back) and shows it again', hidden.w === contentW && hidden.timer !== 'none' && shown === contentW - 340, JSON.stringify({ hidden, shown }));
+    check('LSO: no console errors / page errors (game page)', ctx.errors.length === 0, ctx.errors.slice(0, 3).join(' | '));
+  } finally {
+    saveLogs(ctx, 'console-lso.log');
+    await closeApp(ctx);
+  }
+}
+
 (async () => {
-  const phases: [string, () => Promise<void>][] = [['1', phase1], ['ls', phaseLiveSplit], ['track', phaseTrack], ['seed', phaseSeed], ['modes', phaseModes], ['dist', phaseDist], ['runs', phaseRuns], ['hitbox', phaseHitbox], ['streamer', phaseStreamer]];
+  const phases: [string, () => Promise<void>][] = [['1', phase1], ['ls', phaseLiveSplit], ['track', phaseTrack], ['seed', phaseSeed], ['modes', phaseModes], ['dist', phaseDist], ['runs', phaseRuns], ['hitbox', phaseHitbox], ['streamer', phaseStreamer], ['lso', phaseLso]];
   for (const [name, fn] of phases) {
     if (!wants(name)) continue;
     try { await fn(); } catch (e) { check(`phase ${name} crashed`, false, String(e)); }

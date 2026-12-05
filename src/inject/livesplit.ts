@@ -15,13 +15,18 @@ import { Overlay } from './overlay';
 import { Settings } from './settings';
 import { SpeedrunTimer } from './timer';
 
+interface LsoState { status: string; detail: string; panelVisible: boolean }
 interface NativeBridge {
   livesplit(cmd: string): void;
-  onLiveSplitStatus(cb: (status: string, detail: string) => void): void;
+  onLiveSplitStatus(cb: (status: string, detail: string, one?: LsoState) => void): void;
 }
 const native = (): NativeBridge | undefined => (window as any).thirdrailNative;
 
-export const liveSplitState = { status: 'unavailable', detail: '', sent: [] as string[], blocked: [] as string[] };
+export const liveSplitState = {
+  status: 'unavailable', detail: '', sent: [] as string[], blocked: [] as string[],
+  /** LiveSplit One side panel (inside ThirdRail). */
+  one: { status: 'disabled', detail: '', panelVisible: false } as LsoState,
+};
 
 /** Only valid runs reach LiveSplit (see modes.ts). */
 let gate: () => boolean = () => true;
@@ -41,16 +46,31 @@ function send(cmd: string) {
 }
 
 export function installRunRules(game: any, settings: Settings, timer: SpeedrunTimer, overlay: Overlay) {
-  native()?.onLiveSplitStatus((status, detail) => {
+  native()?.onLiveSplitStatus((status, detail, one) => {
+    const changed = status !== liveSplitState.status || JSON.stringify(one) !== JSON.stringify(liveSplitState.one);
     liveSplitState.status = status;
     liveSplitState.detail = detail;
-    trLog(`livesplit status: ${status} ${detail}`);
+    if (one) liveSplitState.one = one;
+    if (changed) trLog(`livesplit status: desktop ${status} ${detail} | one ${one?.status ?? '-'} panel=${one?.panelVisible}`);
     refreshStatus();
   });
+  const ONE_LABEL: Record<string, string> = {
+    connected: 'conectado', connecting: 'conectando…', loading: 'carregando…', disconnected: 'desconectado',
+    offline: 'sem internet', manual: 'conecte em Settings → Server Connection', disabled: 'desligado',
+  };
   const refreshStatus = () => {
-    let ls = native() ? `LiveSplit: ${liveSplitState.status === 'connected' ? 'conectado' : liveSplitState.status === 'disabled' ? 'desligado' : 'desconectado'}` : 'LiveSplit: indisponível (fora do Electron)';
+    if (!native()) { overlay.setStatus('LiveSplit: indisponível (fora do Electron)'); return; }
+    const parts: string[] = [];
+    const one = liveSplitState.one;
+    if (one.status !== 'disabled') parts.push(`LiveSplit One: ${ONE_LABEL[one.status] ?? one.status}${one.panelVisible ? '' : ' (F3 mostra)'}`);
+    if (liveSplitState.status === 'connected' || one.status === 'disabled') {
+      parts.push(`LiveSplit: ${liveSplitState.status === 'connected' ? 'conectado' : liveSplitState.status === 'disabled' ? 'desligado' : 'desconectado'}`);
+    }
+    let ls = parts.join(' · ');
     if (!gate()) ls += ' · inativo (não é run válida)';
     overlay.setStatus(ls);
+    // The corner timer is only a fallback: hide it while the LiveSplit One panel is on screen.
+    overlay.timerVisible = settings.hudTimer === 'always' || (settings.hudTimer === 'auto' && !one.panelVisible);
   };
   refreshStatus();
   setInterval(refreshStatus, 500);
@@ -62,6 +82,7 @@ export function installRunRules(game: any, settings: Settings, timer: SpeedrunTi
   // "Save me!" exists only with Streamer Mode OFF (set in the game's own Settings panel).
   setSaveMePolicy(() => settings.streamerMode);
   let pausedByDeath = false;
+  let pausedByGame = false;
 
   onGameEvent((e: GameEvent) => {
     switch (e.type) {
@@ -70,6 +91,7 @@ export function installRunRules(game: any, settings: Settings, timer: SpeedrunTi
         lsPaused = false;
         autokilled = false;
         pausedByDeath = false;
+        pausedByGame = false;
         if (settings.lsAutoReset) send('reset');
         send('starttimer');
         timer.reset();
@@ -89,6 +111,13 @@ export function installRunRules(game: any, settings: Settings, timer: SpeedrunTi
         break;
       case 'death':
         if (settings.pauseOnDeath && !lsPaused) { pauseLs(); pausedByDeath = true; }
+        break;
+      case 'gamePause':
+        // Optional: in-game pause also pauses the timer (off by default: real time keeps running).
+        if (settings.pauseOnGamePause && timer.state === 'running' && !lsPaused) { pausedByGame = true; lsPaused = true; send('pause'); timer.pause(); }
+        break;
+      case 'gameResume':
+        if (pausedByGame) { pausedByGame = false; lsPaused = false; send('resume'); timer.resume(); }
         break;
       case 'revive':
         // Revived through "Save me!": the attempt goes on. Only undo a pause caused by the death

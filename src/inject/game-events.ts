@@ -25,6 +25,8 @@ export type GameEvent =
   | { type: 'chunk'; name: string; index: number; start: number; fp: ChunkPrint }
   | { type: 'saveMeSkipped' }
   | { type: 'endScreen' }
+  | { type: 'gamePause' }
+  | { type: 'gameResume' }
   | { type: 'coinRead'; coins: number };
 
 type Listener = (e: GameEvent) => void;
@@ -103,6 +105,13 @@ export async function installGameHooks(): Promise<any> {
     before: (self) => { if (self.state !== GameState.GAMEOVER) { trLog(`hook death (coins=${runInfo.coins})`); emit({ type: 'death' }); } },
   }, 'game.gameover');
   hookMethod(game, 'revive', { after: () => emit({ type: 'revive' }) }, 'game.revive');
+  // In-game pause (pause button / Esc / window blur) and resume (after the countdown).
+  hookMethod(game, 'pause', {
+    around: (orig, self, args) => { const was = self.state; const r = orig(...args); if (was === GameState.RUNNING && self.state === GameState.PAUSED) emit({ type: 'gamePause' }); return r; },
+  }, 'game.pause');
+  hookMethod(game, 'resume', {
+    around: (orig, self, args) => { const was = self.state; const r = orig(...args); if (was === GameState.PAUSED && self.state === GameState.RUNNING) emit({ type: 'gameResume' }); return r; },
+  }, 'game.resume');
 
   hookAccessor(Object.getPrototypeOf(game.stats), 'coins', {
     set: (_self, nv, old) => {

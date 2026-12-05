@@ -189,6 +189,15 @@ export class Menu {
       <h3>Desempenho</h3>
       <label>Limite de FPS <select id="tr-cap">${caps.map((c) => `<option value="${c}" ${c === capNow ? 'selected' : ''}>${c ? c + ' fps' : 'sem limite'}</option>`).join('')}</select></label>
 
+      <h3>Timer</h3>
+      <div class="row"><button class="btn" id="tr-lso-toggle">Mostrar/esconder o LiveSplit One (F3)</button></div>
+      <label>Timer pequeno no canto <select id="tr-hudtimer">
+        <option value="auto" ${s.hudTimer === 'auto' ? 'selected' : ''}>só quando o LiveSplit One está escondido</option>
+        <option value="always" ${s.hudTimer === 'always' ? 'selected' : ''}>sempre</option>
+        <option value="never" ${s.hudTimer === 'never' ? 'selected' : ''}>nunca</option></select></label>
+      <label><input type="checkbox" id="tr-pausegame" ${s.pauseOnGamePause ? 'checked' : ''}> Pausar o timer quando o jogo pausar
+        <span class="muted">(desligado = tempo real continua na pausa)</span></label>
+
       <h3>Regras da run (LiveSplit)</h3>
       <label><input type="checkbox" id="tr-nocoin" ${s.coinEndsRun ? 'checked' : ''}> Modo no-coin: pegar moeda encerra a tentativa (pausa o LiveSplit)</label>
       <label><input type="checkbox" id="tr-autokill" ${s.autokill ? 'checked' : ''}> Autokill ao pegar moeda</label>
@@ -285,6 +294,9 @@ export class Menu {
       setFpsCap(v);
       this.set('fpsCap', v, false);
     });
+    q<HTMLButtonElement>('#tr-lso-toggle')?.addEventListener('click', () => (window as any).thirdrailNative?.toggleLiveSplitOne?.());
+    q<HTMLSelectElement>('#tr-hudtimer')?.addEventListener('change', (e) => this.set('hudTimer', (e.target as HTMLSelectElement).value as Settings['hudTimer'], false));
+    q<HTMLInputElement>('#tr-pausegame')?.addEventListener('change', (e) => this.set('pauseOnGamePause', (e.target as HTMLInputElement).checked, false));
     q<HTMLInputElement>('#tr-trainrear')?.addEventListener('change', (e) => this.set('trainRearPrecise', (e.target as HTMLInputElement).checked));
     q<HTMLInputElement>('#tr-nocoin')?.addEventListener('change', (e) => this.set('coinEndsRun', (e.target as HTMLInputElement).checked, false));
     q<HTMLInputElement>('#tr-autokill')?.addEventListener('change', (e) => this.set('autokill', (e.target as HTMLInputElement).checked, false));

@@ -32,6 +32,10 @@ export interface Settings {
   trainRearPrecise: boolean;
   /** Streamer Mode (game Settings panel): ON = no "Save me!" and no hoverboard. */
   streamerMode: boolean;
+  /** Corner timer: 'auto' = only when the LiveSplit One panel is hidden. */
+  hudTimer: 'auto' | 'always' | 'never';
+  /** Pause the timer (LiveSplit / LiveSplit One / HUD) while the game is paused. */
+  pauseOnGamePause: boolean;
 }
 
 export const DEFAULTS: Settings = {
@@ -54,6 +58,8 @@ export const DEFAULTS: Settings = {
   fpsCap: 0,
   trainRearPrecise: false,
   streamerMode: true,
+  hudTimer: 'auto',
+  pauseOnGamePause: false,
 };
 
 const KEY = 'thirdrail:settings:v1'; // v2: pauseOnDeath default changed

@@ -58,6 +58,8 @@ export class Overlay {
   private frames = 0;
   private fpsWindowStart = performance.now();
   fps = 0;
+  /** Corner timer visibility (decided by the LiveSplit rules: hidden while the LiveSplit One panel shows). */
+  timerVisible = true;
   private coinText = '';
   private statusText = '';
   private flashTimer = 0;
@@ -163,7 +165,7 @@ export class Overlay {
     }
     const s = this.settings;
     this.fpsEl.style.display = s.showFps ? '' : 'none';
-    this.timerEl.style.display = s.showTimer ? '' : 'none';
+    this.timerEl.style.display = s.showTimer && this.timerVisible ? '' : 'none';
     this.coinsEl.style.display = s.showCoins && this.coinText ? '' : 'none';
     if (s.showFps) this.fpsEl.textContent = `${this.fps.toFixed(0)} FPS`;
     if (s.showTimer) {

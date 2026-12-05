@@ -3,7 +3,7 @@
  * client / game identity from its own verified state, signs and writes the
  * file to <userData>/runs/. Also lists and opens run files for the viewer.
  */
-import { app, BrowserWindow, dialog, ipcMain } from 'electron';
+import { app, BaseWindow, dialog, ipcMain, WebContents } from 'electron';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { RunEvent, RunRecord, TRRUN_FORMAT, TRRUN_VERSION, TrrunFile, parseRun, signRun, summarizeRun } from '../core/trrun';
@@ -20,8 +20,8 @@ function fileName(r: RunRecord): string {
   return `${ts}_${r.mode}_${r.valid ? 'valida' : 'invalida'}_${r.attempt}.trrun`;
 }
 
-export function installRunFiles(win: BrowserWindow, getStartup: () => StartupInfo | null) {
-  const fromPage = (e: Electron.IpcMainInvokeEvent) => e.sender === win.webContents;
+export function installRunFiles(page: WebContents, win: BaseWindow, getStartup: () => StartupInfo | null) {
+  const fromPage = (e: Electron.IpcMainInvokeEvent) => e.sender === page;
 
   ipcMain.handle('thirdrail:run-save', async (e, payload: { run: RunRecord; events: RunEvent[] }) => {
     if (!fromPage(e)) throw new Error('not allowed');

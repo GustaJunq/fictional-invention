@@ -187,6 +187,20 @@ arquivo do jogo, código do client presente, `app-update.yml` presente).
 O passo `check-package` falhou nesse workflow por um bug do próprio script (no Windows a listagem do asar
 usa `\`), corrigido depois da tag: as próximas versões rodam com a checagem corrigida.
 
+### LiveSplit One dentro do ThirdRail 🚧 (em andamento)
+- A janela virou `BaseWindow` com duas views: jogo à esquerda e o **LiveSplit One oficial**
+  (one.livesplit.org, sessão própria) num painel à direita de 340 px; **F3** mostra/esconde
+  (o jogo volta à largura total e o timer do canto reaparece).
+- ThirdRail abre um servidor WebSocket local (`ws://127.0.0.1:16836`) e conecta o LiveSplit One sozinho,
+  dirigindo o próprio diálogo dele (Settings → Server Connection → Connect → OK). Protocolo verificado
+  no app ao vivo: `{"command":"start"|"pause"|"resume"|"reset"}` → eventos `Started/Paused/Resumed/Reset`.
+  A tela de Settings tem de ser fechada com OK: aberta, o LiveSplit One recusa comandos ("Busy").
+- Os mesmos comandos vão para o LiveSplit de desktop (TCP), se conectado.
+- Nova opção F1: "Pausar o timer quando o jogo pausar" (desligada por padrão).
+- Validado: fase `lso` 9/9 (auto-conexão, layout, start/pause/reset por eventos reais, pausa do jogo, F3).
+- **Pendente:** decisão de formato (painel ao lado × overlay sobre o jogo × janela separada) e a suíte
+  completa com a janela nova (as fases antigas rodam sem o painel: `--no-livesplit-one`).
+
 ### Streamer Mode (painel de configurações do jogo) ✅
 - Linha nativa **"Streamer Mode — On/Off"** no painel da **engrenagem do jogo** (não no F1), criada com a
   mesma classe da linha "Sound" e adicionada pelo próprio `addItem` do painel; tocar alterna.

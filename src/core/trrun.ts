@@ -39,7 +39,7 @@ export interface RunRecord {
   modifications?: string[];
   seed: number | null;
   practice: { chunk: string; repeat: boolean; fixedVariations: boolean } | null;
-  rules: { coinEndsRun: boolean; autokill: boolean; pauseOnDeath: boolean; streamerMode?: boolean };
+  rules: { coinEndsRun: boolean; autokill: boolean; pauseOnDeath: boolean; streamerMode?: boolean; pauseOnGamePause?: boolean };
   fpsCap: number;
   startedAt: string;
   endedAt: string;

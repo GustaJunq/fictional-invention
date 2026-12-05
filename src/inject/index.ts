@@ -101,6 +101,9 @@ window.addEventListener('keydown', (e) => {
     return;
   }
   if (e.code === settings.quickResetKey) { e.preventDefault(); e.stopImmediatePropagation(); quickReset(); }
+  // F3 = LiveSplit One panel. Real key presses are taken by the window first (main process);
+  // this covers keys that only reach the page (e.g. automation).
+  if (e.code === 'F3') { e.preventDefault(); e.stopImmediatePropagation(); (window as any).thirdrailNative?.toggleLiveSplitOne?.(); }
 }, true);
 // The menu also swallows key releases so the game never sees half a key press.
 window.addEventListener('keyup', (e) => { if (menu?.open) e.stopImmediatePropagation(); }, true);
