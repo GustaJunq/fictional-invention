@@ -22,6 +22,15 @@ export const LSO_URL = 'https://one.livesplit.org/';
 export const LSO_PARTITION = 'persist:thirdrail-livesplit-one';
 export const LSO_DEFAULT_PORT = 16836;
 
+/** Overlay mode: only LiveSplit One's timer layout, transparent page, none of its own UI. */
+const OVERLAY_CSS = `
+html, body, body > div, body > div > div, .is-mobile { background: transparent !important; }
+button, .Toastify { display: none !important; }
+body > div > div > div > div:first-child { display: none !important; }
+`;
+
+export type LsoMode = 'overlay' | 'edit' | 'hidden';
+
 export type LsoStatus = 'disabled' | 'loading' | 'connecting' | 'connected' | 'disconnected' | 'offline' | 'manual';
 
 /** ThirdRail's LiveSplit commands -> LiveSplit One server protocol. */
@@ -49,6 +58,11 @@ const connectScript = (url: string) => `(async () => {
   const settings = await until(() => btn(/^Settings$/)[0]);
   if (!settings) return 'no-settings';
   settings.click();
+  // ThirdRail drives the timer: LiveSplit One's own control buttons only take room in the overlay.
+  await until(() => [...document.querySelectorAll('tr')].length > 3);
+  const ctl = [...document.querySelectorAll('tr')].find((r) => /Show Control Buttons/.test(r.innerText));
+  const box = ctl && ctl.querySelector('input[type=checkbox]');
+  if (box && box.checked) box.click();
   const row = await until(() => [...document.querySelectorAll('tr')].find((r) => /Server Connection/.test(r.innerText)));
   if (!row) return 'no-server-row';
   const connectBtn = [...row.querySelectorAll('button')].find((b) => /^Connect$/.test(b.textContent.trim()));
@@ -77,6 +91,9 @@ export class LiveSplitOnePanel {
   private sock: WebSocket | null = null;
   private connectTimer: NodeJS.Timeout | null = null;
   private lastEvents: string[] = [];
+  private cssKey: string | null = null;
+  mode: LsoMode = 'overlay';
+  private opacity = 1;
   onStatus: (s: LsoStatus, detail: string) => void = () => {};
   /** Every message LiveSplit One sent (events + answers), newest last (diagnostics / tests). */
   readonly received: string[] = [];
@@ -85,7 +102,25 @@ export class LiveSplitOnePanel {
     this.view = new WebContentsView({
       webPreferences: { partition: LSO_PARTITION, sandbox: true, contextIsolation: true, nodeIntegration: false, backgroundThrottling: false },
     });
-    this.view.setBackgroundColor('#0b111b');
+    this.view.setBackgroundColor('#00000000');
+  }
+
+  /** Overlay: timer only, transparent around it. Edit: the whole LiveSplit One app (splits, layout, settings). */
+  async setMode(mode: LsoMode, opacity = this.opacity) {
+    this.mode = mode;
+    this.opacity = opacity;
+    this.view.setVisible(mode !== 'hidden');
+    this.view.setBackgroundColor(mode === 'edit' ? '#0b111b' : '#00000000');
+    await this.applyCss();
+  }
+
+  private async applyCss() {
+    const wc = this.view.webContents;
+    if (wc.isDestroyed() || !wc.getURL().startsWith(LSO_URL)) return;
+    if (this.cssKey) { await wc.removeInsertedCSS(this.cssKey).catch(() => {}); this.cssKey = null; }
+    if (this.mode === 'overlay') {
+      this.cssKey = await wc.insertCSS(`${OVERLAY_CSS}\nhtml { opacity: ${Math.max(0.2, Math.min(1, this.opacity))} !important; }`).catch(() => null);
+    }
   }
 
   private setStatus(s: LsoStatus, detail = '') {
@@ -105,7 +140,7 @@ export class LiveSplitOnePanel {
     this.port = await this.listen(LSO_DEFAULT_PORT).catch(() => this.listen(0));
     this.log(`[livesplit-one] server on ${this.url()}`);
 
-    this.view.webContents.on('did-finish-load', () => this.scheduleConnect(1500));
+    this.view.webContents.on('did-finish-load', () => { this.cssKey = null; void this.applyCss(); this.scheduleConnect(1500); });
     this.view.webContents.on('did-fail-load', (_e, code, desc, u) => {
       if (u.startsWith(LSO_URL)) { this.setStatus('offline', `${desc} (${code})`); void this.showOffline(); }
     });
@@ -149,7 +184,10 @@ export class LiveSplitOnePanel {
       if (this.sock || this.view.webContents.isDestroyed()) return;
       this.setStatus('connecting');
       let r = 'error';
+      const wasOverlay = this.mode === 'overlay';
+      if (wasOverlay && this.cssKey) { await this.view.webContents.removeInsertedCSS(this.cssKey).catch(() => {}); this.cssKey = null; }
       try { r = await this.view.webContents.executeJavaScript(connectScript(this.url()), true); } catch (e) { r = String(e); }
+      if (wasOverlay) await this.applyCss();
       this.log(`[livesplit-one] auto-connect: ${r}`);
       // give the socket a moment; if it did not arrive, tell the user how to connect by hand
       setTimeout(() => { if (!this.sock) this.setStatus('manual', `Settings → Server Connection → Connect → ${this.url()}`); }, 3000);

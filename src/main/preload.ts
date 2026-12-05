@@ -27,6 +27,10 @@ contextBridge.exposeInMainWorld('thirdrailNative', {
   },
   /** Shows / hides the LiveSplit One panel (same as F3). */
   toggleLiveSplitOne(): void { ipcRenderer.send('thirdrail:toggle-livesplit-one'); },
+  /** Opens / closes LiveSplit One's full app (splits, layout) on top of the game (same as F4). */
+  editLiveSplitOne(): void { ipcRenderer.send('thirdrail:edit-livesplit-one'); },
+  /** Overlay position / size / opacity. */
+  setLiveSplitOneOverlay(patch: { corner?: string; size?: string; opacity?: number }): void { ipcRenderer.send('thirdrail:lso-config', patch); },
   livesplit(cmd: string): void {
     if (typeof cmd === 'string' && ALLOWED.has(cmd)) ipcRenderer.send('thirdrail:livesplit', cmd);
   },

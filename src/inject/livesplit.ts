@@ -15,7 +15,10 @@ import { Overlay } from './overlay';
 import { Settings } from './settings';
 import { SpeedrunTimer } from './timer';
 
-interface LsoState { status: string; detail: string; panelVisible: boolean }
+interface LsoState {
+  status: string; detail: string; panelVisible: boolean;
+  editing?: boolean; corner?: string; size?: string; opacity?: number;
+}
 interface NativeBridge {
   livesplit(cmd: string): void;
   onLiveSplitStatus(cb: (status: string, detail: string, one?: LsoState) => void): void;

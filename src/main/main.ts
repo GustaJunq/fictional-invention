@@ -57,7 +57,8 @@ protocol.registerSchemesAsPrivileged([{
 
 const GAME_PARTITION = 'persist:thirdrail';
 const statePath = () => path.join(app.getPath('userData'), 'thirdrail-state.json');
-function readState(): { lastGameVersion?: string; livesplitOnePanel?: boolean } {
+interface LsoConfig { visible: boolean; corner: 'tl' | 'tr' | 'bl' | 'br'; size: 'S' | 'M' | 'L'; opacity: number }
+function readState(): { lastGameVersion?: string; livesplitOne?: Partial<LsoConfig> } {
   try { return JSON.parse(fs.readFileSync(statePath(), 'utf8')); } catch { return {}; }
 }
 function writeState(s: object) {
@@ -220,38 +221,62 @@ async function main() {
   win.contentView.addChildView(gameView);
   const game = gameView.webContents;
 
-  // ---------- LiveSplit One panel ----------
-  const PANEL_WIDTH = 340;
+  // ---------- LiveSplit One overlay ----------
+  // The game always uses the whole window; LiveSplit One sits on top of it in a corner (overlay),
+  // or centred and large while its splits / layout are being edited (F4).
+  const SIZES = { S: [240, 200], M: [300, 260], L: [380, 340] } as const;
+  const MARGIN = 12;
   const lso = flag('no-livesplit-one') || arg('livesplit-one') === 'off' ? null : new LiveSplitOnePanel();
-  let panelVisible = lso ? readState().livesplitOnePanel !== false : false;
+  const lsoCfg: LsoConfig = { visible: true, corner: 'br', size: 'M', opacity: 1, ...(readState().livesplitOne ?? {}) };
+  let editing = false;
+  const saveLsoCfg = () => writeState({ ...readState(), livesplitOne: lsoCfg });
   const layout = () => {
     const [w, h] = win.getContentSize();
-    const pw = lso && panelVisible ? Math.min(PANEL_WIDTH, Math.max(0, w - 320)) : 0;
-    gameView.setBounds({ x: 0, y: 0, width: w - pw, height: h });
-    if (lso) {
-      lso.view.setVisible(panelVisible);
-      lso.view.setBounds({ x: w - pw, y: 0, width: pw, height: h });
+    gameView.setBounds({ x: 0, y: 0, width: w, height: h });
+    if (!lso) return;
+    if (editing) {
+      const ew = Math.min(900, w - 80), eh = Math.min(720, h - 60);
+      lso.view.setBounds({ x: Math.round((w - ew) / 2), y: Math.round((h - eh) / 2), width: ew, height: eh });
+    } else {
+      const [ow, oh] = SIZES[lsoCfg.size] ?? SIZES.M;
+      const x = lsoCfg.corner.endsWith('l') ? MARGIN : w - ow - MARGIN;
+      const y = lsoCfg.corner.startsWith('t') ? MARGIN : h - oh - MARGIN;
+      lso.view.setBounds({ x, y, width: ow, height: oh });
     }
   };
+  const applyLso = () => {
+    if (!lso) return;
+    layout();
+    void lso.setMode(editing ? 'edit' : lsoCfg.visible ? 'overlay' : 'hidden', lsoCfg.opacity);
+    pushStatus();
+  };
   if (lso) {
-    win.contentView.addChildView(lso.view);
+    win.contentView.addChildView(lso.view); // added after the game view = drawn on top
     app.on('before-quit', () => lso.stop());
   }
   layout();
   win.on('resize', layout);
   const togglePanel = () => {
     if (!lso) return;
-    panelVisible = !panelVisible;
-    writeState({ ...readState(), livesplitOnePanel: panelVisible });
-    layout();
-    pushStatus();
+    if (editing) editing = false; else lsoCfg.visible = !lsoCfg.visible;
+    saveLsoCfg();
+    applyLso();
+  };
+  const toggleEdit = () => {
+    if (!lso) return;
+    editing = !editing;
+    if (editing) lso.view.webContents.focus(); else game.focus();
+    applyLso();
   };
 
   // ---------- LiveSplit: desktop (TCP server component) and/or LiveSplit One ----------
   const lsTarget = liveSplitTarget(argv);
   const livesplit = lsTarget ? new LiveSplitClient(lsTarget.host, lsTarget.port) : null;
   let lsStatus: [string, string] = livesplit ? ['disconnected', `${lsTarget!.host}:${lsTarget!.port}`] : ['disabled', ''];
-  const lsoState = () => ({ status: lso ? lso.status : 'disabled', detail: lso ? lso.url() : '', panelVisible });
+  const lsoState = () => ({
+    status: lso ? lso.status : 'disabled', detail: lso ? lso.url() : '',
+    panelVisible: !!lso && (editing || lsoCfg.visible), editing, ...lsoCfg,
+  });
   const pushStatus = () => { if (!game.isDestroyed()) game.send('thirdrail:livesplit-status', lsStatus[0], lsStatus[1], lsoState()); };
   if (livesplit) {
     livesplit.onStatus = (s, d) => { lsStatus = [s, d]; pushStatus(); };
@@ -266,6 +291,15 @@ async function main() {
   });
   ipcMain.on('thirdrail:livesplit-status?', (e) => { if (e.sender === game) pushStatus(); });
   ipcMain.on('thirdrail:toggle-livesplit-one', (e) => { if (e.sender === game) togglePanel(); });
+  ipcMain.on('thirdrail:edit-livesplit-one', (e) => { if (e.sender === game) toggleEdit(); });
+  ipcMain.on('thirdrail:lso-config', (e, patch: Partial<LsoConfig>) => {
+    if (e.sender !== game || !patch || typeof patch !== 'object') return;
+    if (patch.corner && ['tl', 'tr', 'bl', 'br'].includes(patch.corner)) lsoCfg.corner = patch.corner;
+    if (patch.size && ['S', 'M', 'L'].includes(patch.size)) lsoCfg.size = patch.size;
+    if (typeof patch.opacity === 'number' && patch.opacity >= 0.2 && patch.opacity <= 1) lsoCfg.opacity = patch.opacity;
+    saveLsoCfg();
+    applyLso();
+  });
 
   // ---------- startup screen ----------
   let result: StartupResult | null = null;
@@ -306,6 +340,7 @@ async function main() {
     if (input.type !== 'keyDown') return;
     if (input.key === 'F11') { win.setFullScreen(!win.isFullScreen()); e.preventDefault(); }
     if (input.key === 'F3') { togglePanel(); e.preventDefault(); }
+    if (input.key === 'F4') { toggleEdit(); e.preventDefault(); }
     if (input.key === 'F12' || (input.control && input.shift && input.key.toLowerCase() === 'i')) { wc.toggleDevTools(); e.preventDefault(); }
   });
   keys(game);
@@ -315,7 +350,7 @@ async function main() {
   });
   if (lso) {
     keys(lso.view.webContents);
-    void lso.start({ proxy: process.env.HTTPS_PROXY && !app.isPackaged ? process.env.HTTPS_PROXY : undefined });
+    void lso.start({ proxy: process.env.HTTPS_PROXY && !app.isPackaged ? process.env.HTTPS_PROXY : undefined }).then(applyLso);
   }
   // Tests / diagnostics: reach the panel from the main process.
   (globalThis as any).__thirdrailLso = lso;

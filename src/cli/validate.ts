@@ -1025,24 +1025,29 @@ async function phaseLso() {
     };
     for (let i = 0; i < 120 && (await lsoStatus()) !== 'connected'; i++) await sleep(500);
     check('LSO: official LiveSplit One loads in the side panel and auto-connects', (await lsoStatus()) === 'connected', String(await lsoStatus()));
-    const geo = await app.evaluate(({ webContents }) => {
-      const all = webContents.getAllWebContents();
-      const g = all.find((c) => /^thirdrail:/.test(c.getURL()));
-      const l = all.find((c) => /livesplit\.org/.test(c.getURL()));
-      return { lso: !!l };
-    });
-    const gw = await page.evaluate(() => innerWidth);
     const contentW = await app.evaluate(({ BaseWindow }) => BaseWindow.getAllWindows().find((w) => w.isVisible())!.getContentSize()[0]);
-    check('LSO: game view sits next to the panel (not covered)', geo.lso && gw === contentW - 340, `game innerWidth=${gw}, window content ${contentW}`);
+    const contentH = await app.evaluate(({ BaseWindow }) => BaseWindow.getAllWindows().find((w) => w.isVisible())!.getContentSize()[1]);
+    const ov = () => app.evaluate(() => { const v = (globalThis as any).__thirdrailLso.view; return { ...v.getBounds(), visible: v.getVisible() }; });
+    const lsoPage = app.windows().find((w) => /livesplit\.org/.test(w.url()))!;
+    const lsoUi = () => lsoPage.evaluate(() => ({
+      buttonsShown: [...document.querySelectorAll('button')].filter((b) => getComputedStyle(b).display !== 'none' && b.getBoundingClientRect().width > 0).length,
+      bodyBg: getComputedStyle(document.body).backgroundColor,
+      controlButtonsSetting: (() => { const r = [...document.querySelectorAll('tr')].find((x) => /Show Control Buttons/.test((x as HTMLElement).innerText)); return r ? (r.querySelector('input[type=checkbox]') as HTMLInputElement)?.checked : 'n/a'; })(),
+    }));
+    await sleep(1500);
+    const gw = await page.evaluate(() => innerWidth);
+    let b = await ov();
+    check('LSO overlay: the game uses the whole window', gw === contentW, `game innerWidth=${gw}, window ${contentW}`);
+    check('LSO overlay: bottom-right corner, medium size (300x260)', b.visible && b.width === 300 && b.height === 260 && b.x === contentW - 312 && b.y === contentH - 272, JSON.stringify(b));
+    const ui = await lsoUi();
+    check('LSO overlay: only the timer (LiveSplit One buttons hidden, transparent page)', ui.buttonsShown === 0 && /rgba\(0, 0, 0, 0\)|transparent/.test(ui.bodyBg), JSON.stringify(ui));
     await sleep(800);
     const hud = await page.evaluate(() => ({ status: document.getElementById('tr-status')?.textContent, timer: getComputedStyle(document.getElementById('tr-timer')!).display }));
     check('LSO: HUD says LiveSplit One connected, corner timer hidden', /LiveSplit One: conectado/.test(hud.status ?? '') && hud.timer === 'none', JSON.stringify(hud));
-    await screenshot(ctx, 'lso-panel.png', 'lso');
-    await screenshot(ctx, 'lso-game.png');
 
     // A real valid run drives LiveSplit One
     const e0 = (await events()).length;
-    await page.mouse.click(470, 520);
+    await page.mouse.click(640, 420);
     await page.waitForFunction(() => (window as any).game.state === 1, undefined, { timeout: 30000 });
     await sleep(1200);
     check('LSO: run start -> LiveSplit One Started and Running', (await events()).slice(e0).includes('Started') && (await ask('getCurrentState'))?.state === 'Running', JSON.stringify((await events()).slice(e0)));
@@ -1068,14 +1073,39 @@ async function phaseLso() {
     const ev = (await events()).slice(e1);
     check('LSO: game pause/resume -> LiveSplit One Paused/Resumed (option on)', ev.includes('Paused') && ev.includes('Resumed') && (await ask('getCurrentState'))?.state === 'Running', JSON.stringify(ev));
 
-    // F3 hides / shows the panel
+    // whole-window picture (game + overlay) for the docs
+    await screenshot(ctx, 'lso-game.png');
+    await screenshot(ctx, 'lso-overlay.png', 'lso');
+    b = await ov();
+    spawnSync('convert', [path.join(outDir, 'lso-game.png'), path.join(outDir, 'lso-overlay.png'), '-geometry', `+${b.x}+${b.y}`, '-composite', path.join(outDir, 'lso-window.png')]);
+
+    // F4: LiveSplit One's full app, centred and large, to edit splits / layout
+    await page.keyboard.press('F4');
+    await sleep(1200);
+    const e = await ov();
+    const eui = await lsoUi();
+    check('LSO F4: edit mode = full LiveSplit One, centred and large', e.visible && e.width >= 600 && e.height >= 500 && eui.buttonsShown > 3, JSON.stringify({ e, buttons: eui.buttonsShown }));
+    await screenshot(ctx, 'lso-edit.png', 'lso');
+    await page.keyboard.press('F4');
+    await sleep(1200);
+    const back = await ov();
+    check('LSO F4 again: back to the corner overlay', back.width === 300 && (await lsoUi()).buttonsShown === 0, JSON.stringify(back));
+
+    // F3 hides / shows
     await page.keyboard.press('F3');
     await sleep(800);
-    const hidden = { w: await page.evaluate(() => innerWidth), timer: await page.evaluate(() => getComputedStyle(document.getElementById('tr-timer')!).display) };
+    const hidden = { v: (await ov()).visible, timer: await page.evaluate(() => getComputedStyle(document.getElementById('tr-timer')!).display) };
     await page.keyboard.press('F3');
     await sleep(800);
-    const shown = await page.evaluate(() => innerWidth);
-    check('LSO: F3 hides the panel (full-width game, corner timer back) and shows it again', hidden.w === contentW && hidden.timer !== 'none' && shown === contentW - 340, JSON.stringify({ hidden, shown }));
+    check('LSO F3: hides the overlay (corner timer back) and shows it again', hidden.v === false && hidden.timer !== 'none' && (await ov()).visible === true, JSON.stringify(hidden));
+
+    // position / size from the F1 menu settings
+    await page.evaluate(() => (window as any).thirdrailNative.setLiveSplitOneOverlay({ corner: 'tl', size: 'S' }));
+    await sleep(800);
+    const tl = await ov();
+    check('LSO config: top-left, small (240x200)', tl.x === 12 && tl.y === 12 && tl.width === 240 && tl.height === 200, JSON.stringify(tl));
+    await page.evaluate(() => (window as any).thirdrailNative.setLiveSplitOneOverlay({ corner: 'br', size: 'M' }));
+    await sleep(500);
     check('LSO: no console errors / page errors (game page)', ctx.errors.length === 0, ctx.errors.slice(0, 3).join(' | '));
   } finally {
     saveLogs(ctx, 'console-lso.log');

@@ -187,19 +187,22 @@ arquivo do jogo, código do client presente, `app-update.yml` presente).
 O passo `check-package` falhou nesse workflow por um bug do próprio script (no Windows a listagem do asar
 usa `\`), corrigido depois da tag: as próximas versões rodam com a checagem corrigida.
 
-### LiveSplit One dentro do ThirdRail 🚧 (em andamento)
-- A janela virou `BaseWindow` com duas views: jogo à esquerda e o **LiveSplit One oficial**
-  (one.livesplit.org, sessão própria) num painel à direita de 340 px; **F3** mostra/esconde
-  (o jogo volta à largura total e o timer do canto reaparece).
-- ThirdRail abre um servidor WebSocket local (`ws://127.0.0.1:16836`) e conecta o LiveSplit One sozinho,
-  dirigindo o próprio diálogo dele (Settings → Server Connection → Connect → OK). Protocolo verificado
-  no app ao vivo: `{"command":"start"|"pause"|"resume"|"reset"}` → eventos `Started/Paused/Resumed/Reset`.
-  A tela de Settings tem de ser fechada com OK: aberta, o LiveSplit One recusa comandos ("Busy").
+### LiveSplit One dentro do ThirdRail (overlay) 🚧 (falta a suíte completa)
+- A janela é uma `BaseWindow` com o jogo ocupando **a janela inteira** e o **LiveSplit One oficial**
+  (one.livesplit.org, sessão própria) **por cima, num canto** (overlay; padrão inferior direito, 300×260).
+- Overlay = só o timer: página transparente, botões/barra lateral/avisos escondidos por CSS e a opção
+  "Show Control Buttons" do LiveSplit One desligada automaticamente (o ThirdRail controla o timer).
+- **F3** mostra/esconde o overlay (escondido → volta o timerzinho do canto). **F4** abre o LiveSplit One
+  completo, grande e centralizado, para editar splits/layout; F4 de novo volta ao overlay.
+- F1 → "Timer — LiveSplit One": canto (4), tamanho (P 240×200 / M 300×260 / G 380×340), opacidade.
+- Conexão automática: servidor WebSocket local `ws://127.0.0.1:16836`; o ThirdRail dirige o diálogo do
+  LiveSplit One (Settings → Server Connection → Connect → OK). Protocolo verificado no app ao vivo:
+  `{"command":"start"|"pause"|"resume"|"reset"}` → eventos `Started/Paused/Resumed/Reset`. Com a tela
+  Settings aberta ele recusa comandos ("Busy"), por isso a automação sempre fecha com OK.
 - Os mesmos comandos vão para o LiveSplit de desktop (TCP), se conectado.
 - Nova opção F1: "Pausar o timer quando o jogo pausar" (desligada por padrão).
-- Validado: fase `lso` 9/9 (auto-conexão, layout, start/pause/reset por eventos reais, pausa do jogo, F3).
-- **Pendente:** decisão de formato (painel ao lado × overlay sobre o jogo × janela separada) e a suíte
-  completa com a janela nova (as fases antigas rodam sem o painel: `--no-livesplit-one`).
+- Clicar no overlay tira o foco do jogo e o jogo se pausa sozinho (comportamento original dele).
+- Validado: fase `lso` 14/14. **Pendente:** suíte completa com a janela nova.
 
 ### Streamer Mode (painel de configurações do jogo) ✅
 - Linha nativa **"Streamer Mode — On/Off"** no painel da **engrenagem do jogo** (não no F1), criada com a

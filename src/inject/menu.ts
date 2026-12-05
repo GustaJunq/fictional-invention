@@ -10,6 +10,7 @@ import { fpsCap, setFpsCap } from './fpscap';
 import { Modes, Mode } from './modes';
 import { Settings, saveSettings } from './settings';
 import { loadChunkCatalog, ChunkInfo } from './track';
+import { liveSplitState } from './livesplit';
 
 const CSS = `
 #tr-menu{position:fixed;inset:0;z-index:2147483100;display:none;align-items:center;justify-content:center;
@@ -189,8 +190,20 @@ export class Menu {
       <h3>Desempenho</h3>
       <label>Limite de FPS <select id="tr-cap">${caps.map((c) => `<option value="${c}" ${c === capNow ? 'selected' : ''}>${c ? c + ' fps' : 'sem limite'}</option>`).join('')}</select></label>
 
-      <h3>Timer</h3>
-      <div class="row"><button class="btn" id="tr-lso-toggle">Mostrar/esconder o LiveSplit One (F3)</button></div>
+      <h3>Timer — LiveSplit One</h3>
+      ${(() => {
+        const one = liveSplitState.one;
+        if (one.status === 'disabled') return '<div class="muted">LiveSplit One desligado (--livesplit-one=off).</div>';
+        const opt = (v: string, cur: string | undefined, label: string) => `<option value="${v}" ${v === cur ? 'selected' : ''}>${label}</option>`;
+        return `<div class="row">
+          <button class="btn" id="tr-lso-toggle">${one.panelVisible ? 'Esconder' : 'Mostrar'} (F3)</button>
+          <button class="btn" id="tr-lso-edit">Editar splits / layout (F4)</button></div>
+        <div class="row" style="margin-top:6px">
+          <label>Canto <select id="tr-lso-corner">${opt('br', one.corner, 'inferior direito')}${opt('bl', one.corner, 'inferior esquerdo')}${opt('tr', one.corner, 'superior direito')}${opt('tl', one.corner, 'superior esquerdo')}</select></label>
+          <label>Tamanho <select id="tr-lso-size">${opt('S', one.size, 'P')}${opt('M', one.size, 'M')}${opt('L', one.size, 'G')}</select></label>
+          <label>Opacidade <input type="range" id="tr-lso-opacity" min="0.3" max="1" step="0.05" value="${one.opacity ?? 1}"></label></div>
+        <div class="muted">Dica: no modo edição (F4), um layout só com o componente "Timer" deixa o overlay mínimo.</div>`;
+      })()}
       <label>Timer pequeno no canto <select id="tr-hudtimer">
         <option value="auto" ${s.hudTimer === 'auto' ? 'selected' : ''}>só quando o LiveSplit One está escondido</option>
         <option value="always" ${s.hudTimer === 'always' ? 'selected' : ''}>sempre</option>
@@ -294,7 +307,12 @@ export class Menu {
       setFpsCap(v);
       this.set('fpsCap', v, false);
     });
-    q<HTMLButtonElement>('#tr-lso-toggle')?.addEventListener('click', () => (window as any).thirdrailNative?.toggleLiveSplitOne?.());
+    const nat = () => (window as any).thirdrailNative;
+    q<HTMLButtonElement>('#tr-lso-toggle')?.addEventListener('click', () => { nat()?.toggleLiveSplitOne?.(); setTimeout(() => this.render(), 300); });
+    q<HTMLButtonElement>('#tr-lso-edit')?.addEventListener('click', () => { this.close(); nat()?.editLiveSplitOne?.(); });
+    q<HTMLSelectElement>('#tr-lso-corner')?.addEventListener('change', (e) => nat()?.setLiveSplitOneOverlay?.({ corner: (e.target as HTMLSelectElement).value }));
+    q<HTMLSelectElement>('#tr-lso-size')?.addEventListener('change', (e) => nat()?.setLiveSplitOneOverlay?.({ size: (e.target as HTMLSelectElement).value }));
+    q<HTMLInputElement>('#tr-lso-opacity')?.addEventListener('change', (e) => nat()?.setLiveSplitOneOverlay?.({ opacity: Number((e.target as HTMLInputElement).value) }));
     q<HTMLSelectElement>('#tr-hudtimer')?.addEventListener('change', (e) => this.set('hudTimer', (e.target as HTMLSelectElement).value as Settings['hudTimer'], false));
     q<HTMLInputElement>('#tr-pausegame')?.addEventListener('change', (e) => this.set('pauseOnGamePause', (e.target as HTMLInputElement).checked, false));
     q<HTMLInputElement>('#tr-trainrear')?.addEventListener('change', (e) => this.set('trainRearPrecise', (e.target as HTMLInputElement).checked));
