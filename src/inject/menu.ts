@@ -197,12 +197,14 @@ export class Menu {
         const opt = (v: string, cur: string | undefined, label: string) => `<option value="${v}" ${v === cur ? 'selected' : ''}>${label}</option>`;
         return `<div class="row">
           <button class="btn" id="tr-lso-toggle">${one.panelVisible ? 'Esconder' : 'Mostrar'} (F3)</button>
-          <button class="btn" id="tr-lso-edit">Editar splits / layout (F4)</button></div>
+          <button class="btn" id="tr-lso-edit">Editar splits / layout (F4)</button>
+          <button class="btn" id="tr-lso-compact">Layout compacto (só o timer)</button></div>
         <div class="row" style="margin-top:6px">
           <label>Canto <select id="tr-lso-corner">${opt('br', one.corner, 'inferior direito')}${opt('bl', one.corner, 'inferior esquerdo')}${opt('tr', one.corner, 'superior direito')}${opt('tl', one.corner, 'superior esquerdo')}</select></label>
           <label>Tamanho <select id="tr-lso-size">${opt('S', one.size, 'P')}${opt('M', one.size, 'M')}${opt('L', one.size, 'G')}</select></label>
           <label>Opacidade <input type="range" id="tr-lso-opacity" min="0.3" max="1" step="0.05" value="${one.opacity ?? 1}"></label></div>
-        <div class="muted">Dica: no modo edição (F4), um layout só com o componente "Timer" deixa o overlay mínimo.</div>`;
+        <div class="muted">Na primeira vez o ThirdRail monta um layout só com o timer, do tamanho do overlay.
+          Se você mudar o layout no F4, ele não é sobrescrito; o botão acima volta ao compacto.</div>`;
       })()}
       <label>Timer pequeno no canto <select id="tr-hudtimer">
         <option value="auto" ${s.hudTimer === 'auto' ? 'selected' : ''}>só quando o LiveSplit One está escondido</option>
@@ -310,6 +312,7 @@ export class Menu {
     const nat = () => (window as any).thirdrailNative;
     q<HTMLButtonElement>('#tr-lso-toggle')?.addEventListener('click', () => { nat()?.toggleLiveSplitOne?.(); setTimeout(() => this.render(), 300); });
     q<HTMLButtonElement>('#tr-lso-edit')?.addEventListener('click', () => { this.close(); nat()?.editLiveSplitOne?.(); });
+    q<HTMLButtonElement>('#tr-lso-compact')?.addEventListener('click', () => nat()?.compactLiveSplitOneLayout?.());
     q<HTMLSelectElement>('#tr-lso-corner')?.addEventListener('change', (e) => nat()?.setLiveSplitOneOverlay?.({ corner: (e.target as HTMLSelectElement).value }));
     q<HTMLSelectElement>('#tr-lso-size')?.addEventListener('change', (e) => nat()?.setLiveSplitOneOverlay?.({ size: (e.target as HTMLSelectElement).value }));
     q<HTMLInputElement>('#tr-lso-opacity')?.addEventListener('change', (e) => nat()?.setLiveSplitOneOverlay?.({ opacity: Number((e.target as HTMLInputElement).value) }));

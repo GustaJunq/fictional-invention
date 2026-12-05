@@ -58,7 +58,7 @@ protocol.registerSchemesAsPrivileged([{
 const GAME_PARTITION = 'persist:thirdrail';
 const statePath = () => path.join(app.getPath('userData'), 'thirdrail-state.json');
 interface LsoConfig { visible: boolean; corner: 'tl' | 'tr' | 'bl' | 'br'; size: 'S' | 'M' | 'L'; opacity: number }
-function readState(): { lastGameVersion?: string; livesplitOne?: Partial<LsoConfig> } {
+function readState(): { lastGameVersion?: string; livesplitOne?: Partial<LsoConfig>; lsoCompactLayout?: string } {
   try { return JSON.parse(fs.readFileSync(statePath(), 'utf8')); } catch { return {}; }
 }
 function writeState(s: object) {
@@ -224,7 +224,8 @@ async function main() {
   // ---------- LiveSplit One overlay ----------
   // The game always uses the whole window; LiveSplit One sits on top of it in a corner (overlay),
   // or centred and large while its splits / layout are being edited (F4).
-  const SIZES = { S: [240, 200], M: [300, 260], L: [380, 340] } as const;
+  // Timer-shaped boxes: the compact layout's Timer is as tall as the box.
+  const SIZES = { S: [220, 80], M: [300, 110], L: [400, 150] } as const;
   const MARGIN = 12;
   const lso = flag('no-livesplit-one') || arg('livesplit-one') === 'off' ? null : new LiveSplitOnePanel();
   const lsoCfg: LsoConfig = { visible: true, corner: 'br', size: 'M', opacity: 1, ...(readState().livesplitOne ?? {}) };
@@ -251,6 +252,12 @@ async function main() {
     pushStatus();
   };
   if (lso) {
+    lso.layoutPolicy = {
+      applied: () => !!readState().lsoCompactLayout,
+      lastJson: () => readState().lsoCompactLayout ?? null,
+      markApplied: (json) => writeState({ ...readState(), lsoCompactLayout: json }),
+      height: () => (SIZES[lsoCfg.size] ?? SIZES.M)[1],
+    };
     win.contentView.addChildView(lso.view); // added after the game view = drawn on top
     app.on('before-quit', () => lso.stop());
   }
@@ -292,10 +299,13 @@ async function main() {
   ipcMain.on('thirdrail:livesplit-status?', (e) => { if (e.sender === game) pushStatus(); });
   ipcMain.on('thirdrail:toggle-livesplit-one', (e) => { if (e.sender === game) togglePanel(); });
   ipcMain.on('thirdrail:edit-livesplit-one', (e) => { if (e.sender === game) toggleEdit(); });
+  ipcMain.on('thirdrail:lso-compact-layout', (e) => { if (e.sender === game) void lso?.refreshCompactLayout(true); });
   ipcMain.on('thirdrail:lso-config', (e, patch: Partial<LsoConfig>) => {
     if (e.sender !== game || !patch || typeof patch !== 'object') return;
     if (patch.corner && ['tl', 'tr', 'bl', 'br'].includes(patch.corner)) lsoCfg.corner = patch.corner;
+    const sizeChanged = !!patch.size && patch.size !== lsoCfg.size && ['S', 'M', 'L'].includes(patch.size);
     if (patch.size && ['S', 'M', 'L'].includes(patch.size)) lsoCfg.size = patch.size;
+    if (sizeChanged) void lso?.refreshCompactLayout(); // timer height follows the box (only while the layout is ThirdRail's)
     if (typeof patch.opacity === 'number' && patch.opacity >= 0.2 && patch.opacity <= 1) lsoCfg.opacity = patch.opacity;
     saveLsoCfg();
     applyLso();

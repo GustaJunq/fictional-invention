@@ -1038,7 +1038,12 @@ async function phaseLso() {
     const gw = await page.evaluate(() => innerWidth);
     let b = await ov();
     check('LSO overlay: the game uses the whole window', gw === contentW, `game innerWidth=${gw}, window ${contentW}`);
-    check('LSO overlay: bottom-right corner, medium size (300x260)', b.visible && b.width === 300 && b.height === 260 && b.x === contentW - 312 && b.y === contentH - 272, JSON.stringify(b));
+    check('LSO overlay: bottom-right corner, medium timer-shaped box (300x110)', b.visible && b.width === 300 && b.height === 110 && b.x === contentW - 312 && b.y === contentH - 122, JSON.stringify(b));
+    // compact layout written into LiveSplit One's own storage on first run
+    const storedLayout = () => app.evaluate(async () => (globalThis as any).__thirdrailLso.view.webContents.executeJavaScript(
+      `new Promise((res) => { const r = indexedDB.open('LiveSplit', 2); r.onsuccess = () => { const g = r.result.transaction('settings').objectStore('settings').get('layout'); g.onsuccess = () => { res(g.result ? JSON.stringify(g.result) : null); r.result.close(); }; }; })`, true));
+    const lay0 = await storedLayout();
+    check('LSO compact layout: first run writes a Timer-only layout as tall as the box', lay0 === JSON.stringify({ components: [{ Timer: { height: 110 } }], general: {} }) && (await lsoStatus()) === 'connected', String(lay0));
     const ui = await lsoUi();
     check('LSO overlay: only the timer (LiveSplit One buttons hidden, transparent page)', ui.buttonsShown === 0 && /rgba\(0, 0, 0, 0\)|transparent/.test(ui.bodyBg), JSON.stringify(ui));
     await sleep(800);
@@ -1089,7 +1094,7 @@ async function phaseLso() {
     await page.keyboard.press('F4');
     await sleep(1200);
     const back = await ov();
-    check('LSO F4 again: back to the corner overlay', back.width === 300 && (await lsoUi()).buttonsShown === 0, JSON.stringify(back));
+    check('LSO F4 again: back to the corner overlay', back.width === 300 && back.height === 110 && (await lsoUi()).buttonsShown === 0, JSON.stringify(back));
 
     // F3 hides / shows
     await page.keyboard.press('F3');
@@ -1099,13 +1104,29 @@ async function phaseLso() {
     await sleep(800);
     check('LSO F3: hides the overlay (corner timer back) and shows it again', hidden.v === false && hidden.timer !== 'none' && (await ov()).visible === true, JSON.stringify(hidden));
 
-    // position / size from the F1 menu settings
-    await page.evaluate(() => (window as any).thirdrailNative.setLiveSplitOneOverlay({ corner: 'tl', size: 'S' }));
-    await sleep(800);
+    // position / size from the F1 menu settings; the compact layout follows the size
+    const waitConnected = async () => { await sleep(1500); for (let i = 0; i < 60 && (await lsoStatus()) !== 'connected'; i++) await sleep(500); };
+    await page.evaluate(() => (window as any).thirdrailNative.setLiveSplitOneOverlay({ corner: 'tl', size: 'L' }));
+    await waitConnected();
     const tl = await ov();
-    check('LSO config: top-left, small (240x200)', tl.x === 12 && tl.y === 12 && tl.width === 240 && tl.height === 200, JSON.stringify(tl));
+    const lay1 = await storedLayout();
+    check('LSO config: top-left, large (400x150), timer height follows (150)', tl.x === 12 && tl.y === 12 && tl.width === 400 && tl.height === 150
+      && lay1 === JSON.stringify({ components: [{ Timer: { height: 150 } }], general: {} }) && (await lsoStatus()) === 'connected', JSON.stringify({ tl, lay1 }));
+    // a layout the user made (F4) is never overwritten by a size change...
+    const custom = JSON.stringify({ components: [{ Title: {} }, { Timer: { height: 50 } }], general: {} });
+    await app.evaluate(async (_e, c) => (globalThis as any).__thirdrailLso.view.webContents.executeJavaScript(
+      "new Promise((res) => { const r = indexedDB.open('LiveSplit', 2); r.onsuccess = () => { const tx = r.result.transaction('settings', 'readwrite'); tx.objectStore('settings').put(" + c + ", 'layout'); tx.oncomplete = () => { res(1); r.result.close(); }; }; })", true), custom);
+    await page.evaluate(() => (window as any).thirdrailNative.setLiveSplitOneOverlay({ size: 'S' }));
+    await waitConnected();
+    const lay2 = await storedLayout();
+    check('LSO compact layout: a user-made layout is not overwritten by a size change', lay2 === custom, String(lay2));
+    // ...but the F1 button brings the compact one back
+    await page.evaluate(() => (window as any).thirdrailNative.compactLiveSplitOneLayout());
+    await waitConnected();
+    const lay3 = await storedLayout();
+    check('LSO compact layout: F1 button re-applies it (timer height 80 for S)', lay3 === JSON.stringify({ components: [{ Timer: { height: 80 } }], general: {} }) && (await lsoStatus()) === 'connected', String(lay3));
     await page.evaluate(() => (window as any).thirdrailNative.setLiveSplitOneOverlay({ corner: 'br', size: 'M' }));
-    await sleep(500);
+    await waitConnected();
     check('LSO: no console errors / page errors (game page)', ctx.errors.length === 0, ctx.errors.slice(0, 3).join(' | '));
   } finally {
     saveLogs(ctx, 'console-lso.log');

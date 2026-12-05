@@ -31,6 +31,31 @@ body > div > div > div > div:first-child { display: none !important; }
 
 export type LsoMode = 'overlay' | 'edit' | 'hidden';
 
+/**
+ * ThirdRail's compact layout: a single Timer component whose height matches
+ * the overlay, so the digits fill the box. Written into LiveSplit One's own
+ * storage (IndexedDB "LiveSplit" / store "settings" / key "layout"), which it
+ * reads on load.
+ */
+export function compactLayout(height: number) {
+  return { components: [{ Timer: { height } }], general: {} };
+}
+
+/** Remembers whether / which compact layout ThirdRail wrote (kept by the main process). */
+export interface LayoutPolicy {
+  applied(): boolean;
+  lastJson(): string | null;
+  markApplied(json: string): void;
+  height(): number;
+}
+
+const IDB = (body: string) => `new Promise((res) => {
+  const r = indexedDB.open('LiveSplit', 2);
+  r.onerror = () => res({ error: String(r.error) });
+  r.onupgradeneeded = () => { try { r.transaction.abort(); } catch {} res({ notReady: true }); };
+  r.onsuccess = () => { const db = r.result; if (!db.objectStoreNames.contains('settings')) { db.close(); return res({ notReady: true }); } ${body} };
+})`;
+
 export type LsoStatus = 'disabled' | 'loading' | 'connecting' | 'connected' | 'disconnected' | 'offline' | 'manual';
 
 /** ThirdRail's LiveSplit commands -> LiveSplit One server protocol. */
@@ -95,6 +120,9 @@ export class LiveSplitOnePanel {
   mode: LsoMode = 'overlay';
   private opacity = 1;
   onStatus: (s: LsoStatus, detail: string) => void = () => {};
+  /** Compact layout policy (first run only, follows the overlay size while it is still ours). */
+  layoutPolicy: LayoutPolicy | null = null;
+  private forceCompact = false;
   /** Every message LiveSplit One sent (events + answers), newest last (diagnostics / tests). */
   readonly received: string[] = [];
 
@@ -140,7 +168,12 @@ export class LiveSplitOnePanel {
     this.port = await this.listen(LSO_DEFAULT_PORT).catch(() => this.listen(0));
     this.log(`[livesplit-one] server on ${this.url()}`);
 
-    this.view.webContents.on('did-finish-load', () => { this.cssKey = null; void this.applyCss(); this.scheduleConnect(1500); });
+    this.view.webContents.on('did-finish-load', async () => {
+      this.cssKey = null;
+      void this.applyCss();
+      if (await this.maybeWriteCompactLayout()) return; // the page reloads with it; connect after that
+      this.scheduleConnect(1500);
+    });
     this.view.webContents.on('did-fail-load', (_e, code, desc, u) => {
       if (u.startsWith(LSO_URL)) { this.setStatus('offline', `${desc} (${code})`); void this.showOffline(); }
     });
@@ -192,6 +225,43 @@ export class LiveSplitOnePanel {
       // give the socket a moment; if it did not arrive, tell the user how to connect by hand
       setTimeout(() => { if (!this.sock) this.setStatus('manual', `Settings → Server Connection → Connect → ${this.url()}`); }, 3000);
     }, delay);
+  }
+
+  /**
+   * Writes the compact layout when: asked by the user (button), never done before (first run), or the
+   * stored layout is still the one ThirdRail wrote and the overlay size changed. Never touches a layout
+   * the user edited. Returns true when the page is being reloaded to pick it up.
+   */
+  private async maybeWriteCompactLayout(): Promise<boolean> {
+    const pol = this.layoutPolicy;
+    const wc = this.view.webContents;
+    if (!pol || wc.isDestroyed() || !wc.getURL().startsWith(LSO_URL)) return false;
+    const want = JSON.stringify(compactLayout(pol.height()));
+    let stored: string | null = null;
+    try {
+      const r = await wc.executeJavaScript(IDB(`const g = db.transaction('settings').objectStore('settings').get('layout'); g.onsuccess = () => { res({ layout: g.result === undefined ? null : JSON.stringify(g.result) }); db.close(); };`), true);
+      if (r?.notReady || r?.error) return false; // LiveSplit One has not created its storage yet: next load
+      stored = r.layout;
+    } catch { return false; }
+    const ours = stored !== null && stored === pol.lastJson();
+    const write = this.forceCompact || !pol.applied() || (ours && stored !== want);
+    if (!write || stored === want) { this.forceCompact = false; return false; }
+    this.forceCompact = false;
+    try {
+      const r = await wc.executeJavaScript(IDB(`const tx = db.transaction('settings', 'readwrite'); tx.objectStore('settings').put(${want}, 'layout'); tx.oncomplete = () => { res({ ok: true }); db.close(); }; tx.onerror = () => res({ error: String(tx.error) });`), true);
+      if (!r?.ok) { this.log('[livesplit-one] compact layout not written', r); return false; }
+    } catch (e) { this.log('[livesplit-one] compact layout failed', e); return false; }
+    pol.markApplied(want);
+    this.log(`[livesplit-one] compact layout written (timer height ${pol.height()}), reloading`);
+    this.sock?.close();
+    wc.reload();
+    return true;
+  }
+
+  /** Re-applies the compact layout now (F1 button), or follows a size change while it is ours. */
+  async refreshCompactLayout(force = false) {
+    if (force) this.forceCompact = true;
+    await this.maybeWriteCompactLayout();
   }
 
   private async showOffline() {

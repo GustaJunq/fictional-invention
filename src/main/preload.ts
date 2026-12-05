@@ -29,6 +29,8 @@ contextBridge.exposeInMainWorld('thirdrailNative', {
   toggleLiveSplitOne(): void { ipcRenderer.send('thirdrail:toggle-livesplit-one'); },
   /** Opens / closes LiveSplit One's full app (splits, layout) on top of the game (same as F4). */
   editLiveSplitOne(): void { ipcRenderer.send('thirdrail:edit-livesplit-one'); },
+  /** Writes ThirdRail's compact layout (timer only) into LiveSplit One again. */
+  compactLiveSplitOneLayout(): void { ipcRenderer.send('thirdrail:lso-compact-layout'); },
   /** Overlay position / size / opacity. */
   setLiveSplitOneOverlay(patch: { corner?: string; size?: string; opacity?: number }): void { ipcRenderer.send('thirdrail:lso-config', patch); },
   livesplit(cmd: string): void {
