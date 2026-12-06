@@ -187,6 +187,20 @@ arquivo do jogo, código do client presente, `app-update.yml` presente).
 O passo `check-package` falhou nesse workflow por um bug do próprio script (no Windows a listagem do asar
 usa `\`), corrigido depois da tag: as próximas versões rodam com a checagem corrigida.
 
+### Auto-update: por que não funcionou e correção ✅
+- **Causa 1 — repositório privado:** o electron-updater busca as releases sem login; com o repo privado o
+  GitHub responde 404 e a atualização falha calada. O repo agora é público.
+- **Causa 2 — releases duplicadas:** o electron-builder sobe os arquivos em paralelo e, como a release
+  ainda não existia, cada upload criou a sua (v0.1.1 e v0.1.2 ficaram com duas releases cada: uma com
+  `.exe` + `latest.yml`, outra só com o `.blockmap`). Hoje `download/v0.1.2/latest.yml` cai na release
+  certa; o `.blockmap` dá 404, então a atualização baixa o instalador inteiro (sem diferencial) — funciona.
+- **Workflow corrigido:** cria a release como rascunho antes do build (todos os uploads vão para ela) e só
+  publica depois do `check-package`, conferindo que existe **uma** release com `latest.yml`, `.exe` e
+  `.blockmap` da versão da tag.
+- **Não é mais silencioso:** F1 → "Atualização" mostra a versão e o estado (procurando / em dia /
+  baixando N% / baixada / falhou: motivo) com o botão "Procurar atualização" ("Reiniciar e instalar"
+  quando já baixou); avisos no overlay quando acha, baixa ou falha. Procura de novo a cada 2 h.
+
 ### LiveSplit One dentro do ThirdRail (overlay, layout compacto) ✅
 - A janela é uma `BaseWindow` com o jogo ocupando **a janela inteira** e o **LiveSplit One oficial**
   (one.livesplit.org, sessão própria) **por cima, num canto** (padrão inferior direito).
@@ -322,7 +336,11 @@ Instalador e atualização (Fase 5)
 - [ ] Apagar/alterar um arquivo em `game-cache\builds\<versão>\assets` → ao abrir, é reparado sozinho.
 - [x] Tag `v0.1.1` criada e publicada pelo workflow.
 - [x] Tag `v0.1.2` → workflow publicou `ThirdRail-Setup-0.1.2.exe` + `latest.yml` (versão 0.1.2).
-- [ ] Com a 0.1.1 instalada aberta, o app baixa a 0.1.2 (LiveSplit One dentro do ThirdRail) e pergunta "Reiniciar agora".
+- [ ] Com a 0.1.1 instalada aberta (repo já público), o app baixa a 0.1.2 em segundo plano (~116 MB, sem
+      aviso nessa versão) e pergunta "Reiniciar agora". Deixe aberto alguns minutos.
+- [ ] Na próxima versão (com o workflow novo): a release sai **uma só** por tag, com `.exe`, `.blockmap` e
+      `latest.yml`; F1 → "Atualização" mostra "baixando N%" e depois "Reiniciar e instalar".
+- [ ] (Opcional) Apagar no GitHub as releases duplicadas que só têm o `.blockmap` (v0.1.1 e v0.1.2).
 - [ ] Desinstalar: o ThirdRail sai; o cache do jogo em `%APPDATA%\ThirdRail` fica (apague à mão se quiser).
 
 Instalação e wrapper

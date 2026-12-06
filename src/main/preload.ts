@@ -25,6 +25,12 @@ contextBridge.exposeInMainWorld('thirdrailNative', {
     list: () => ipcRenderer.invoke('thirdrail:runs-list'),
     open: (name?: string) => ipcRenderer.invoke('thirdrail:run-open', name),
   },
+  /** Auto-update (GitHub Releases): current state, manual check, live changes. */
+  update: {
+    state: () => ipcRenderer.invoke('thirdrail:update-state'),
+    check: () => ipcRenderer.send('thirdrail:update-check'),
+    onChange(cb: (s: unknown) => void): void { ipcRenderer.on('thirdrail:update', (_e, s) => cb(s)); },
+  },
   /** Shows / hides the LiveSplit One panel (same as F3). */
   toggleLiveSplitOne(): void { ipcRenderer.send('thirdrail:toggle-livesplit-one'); },
   /** Opens / closes LiveSplit One's full app (splits, layout) on top of the game (same as F4). */

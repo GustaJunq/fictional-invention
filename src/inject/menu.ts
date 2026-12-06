@@ -11,6 +11,7 @@ import { Modes, Mode } from './modes';
 import { Settings, saveSettings } from './settings';
 import { loadChunkCatalog, ChunkInfo } from './track';
 import { liveSplitState } from './livesplit';
+import { updateStatus, updateLabel, checkForUpdate } from './update';
 
 const CSS = `
 #tr-menu{position:fixed;inset:0;z-index:2147483100;display:none;align-items:center;justify-content:center;
@@ -78,6 +79,12 @@ export class Menu {
     this.style.textContent = CSS;
     this.root = document.createElement('div');
     this.root.id = 'tr-menu';
+    updateStatus.listeners.add(() => {
+      const el = this.root.querySelector('#tr-update');
+      if (el) el.textContent = updateLabel(updateStatus.s);
+      const b = this.root.querySelector('#tr-update-check');
+      if (b) b.textContent = updateStatus.s?.phase === 'downloaded' ? 'Reiniciar e instalar' : 'Procurar atualização';
+    });
     this.viewer = document.createElement('div');
     this.viewer.id = 'tr-viewer';
     loadChunkCatalog().then((c) => { this.catalog = c; if (this.isOpen) this.render(); }).catch(() => {});
@@ -231,6 +238,9 @@ export class Menu {
       ${this.keyBtn('quickResetKey', 'Reset rápido (reinicia a run)')}
       ${this.keyBtn('resetKey', 'Reset do LiveSplit')}
       ${this.keyBtn('menuKey', 'Menu')}
+      <h3>Atualização</h3>
+      <div class="row"><span>ThirdRail ${updateStatus.s?.current ?? ''} — <span id="tr-update">${updateLabel(updateStatus.s)}</span></span>
+        <button class="btn" id="tr-update-check">${updateStatus.s?.phase === 'downloaded' ? 'Reiniciar e instalar' : 'Procurar atualização'}</button></div>
       <h3>Runs gravadas (.trrun)</h3>
       <div class="row"><button class="btn" id="tr-runs-refresh">Atualizar</button><button class="btn" id="tr-runs-open">Abrir arquivo .trrun…</button></div>
       <ul class="runs" id="tr-runs"><li class="muted">carregando…</li></ul>
@@ -317,6 +327,7 @@ export class Menu {
     q<HTMLSelectElement>('#tr-lso-size')?.addEventListener('change', (e) => nat()?.setLiveSplitOneOverlay?.({ size: (e.target as HTMLSelectElement).value }));
     q<HTMLInputElement>('#tr-lso-opacity')?.addEventListener('change', (e) => nat()?.setLiveSplitOneOverlay?.({ opacity: Number((e.target as HTMLInputElement).value) }));
     q<HTMLSelectElement>('#tr-hudtimer')?.addEventListener('change', (e) => this.set('hudTimer', (e.target as HTMLSelectElement).value as Settings['hudTimer'], false));
+    q<HTMLButtonElement>('#tr-update-check')?.addEventListener('click', () => checkForUpdate());
     q<HTMLInputElement>('#tr-pausegame')?.addEventListener('change', (e) => this.set('pauseOnGamePause', (e.target as HTMLInputElement).checked, false));
     q<HTMLInputElement>('#tr-trainrear')?.addEventListener('change', (e) => this.set('trainRearPrecise', (e.target as HTMLInputElement).checked));
     q<HTMLInputElement>('#tr-nocoin')?.addEventListener('change', (e) => this.set('coinEndsRun', (e.target as HTMLInputElement).checked, false));

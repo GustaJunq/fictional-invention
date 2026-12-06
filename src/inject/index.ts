@@ -10,6 +10,7 @@ import * as track from './track';
 import { loadSettings, saveSettings } from './settings';
 import { SpeedrunTimer } from './timer';
 import { Overlay } from './overlay';
+import { installUpdateStatus } from './update';
 import { installGameHooks, runInfo } from './game-events';
 import { installRunRules, liveSplitState } from './livesplit';
 import { installedHooks } from './hooks';
@@ -62,6 +63,7 @@ function healthCheck(): { level: 'warn' | 'info' | ''; text: string; problems: s
 const settings = loadSettings();
 const timer = new SpeedrunTimer();
 const overlay = new Overlay(settings, timer);
+installUpdateStatus(overlay);
 timer.onChange((s) => trLog('timer', s, s === 'running' ? `(started by ${timer.startedBy})` : ''));
 // --fps-cap on the command line wins over the menu setting.
 setFpsCap(launch.fpsCap || settings.fpsCap);

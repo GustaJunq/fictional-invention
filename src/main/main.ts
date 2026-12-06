@@ -163,10 +163,19 @@ async function startup(send: (p: Progress) => void): Promise<StartupResult> {
   };
 }
 
-/** Updater state, readable from the main process (diagnostics / tests). */
-const updateState: { phase: string; detail: string } = { phase: 'not-started', detail: '' };
+/**
+ * Updater state: readable from the main process (diagnostics / tests) and pushed to the game page
+ * (F1 menu line + toasts), so a failing update is never silent.
+ */
+interface UpdateState { phase: string; detail: string; current: string; version?: string; percent?: number }
+const updateState: UpdateState = { phase: 'not-started', detail: '', current: app.getVersion() };
 (globalThis as any).__thirdrailUpdate = updateState;
-const setUpdate = (phase: string, detail = '') => { updateState.phase = phase; updateState.detail = detail; };
+let updateSink: ((s: UpdateState) => void) | null = null;
+let updateCheck: (() => void) | null = null;
+const setUpdate = (phase: string, detail = '', extra: Partial<UpdateState> = {}) => {
+  Object.assign(updateState, { phase, detail, percent: undefined }, extra);
+  updateSink?.({ ...updateState });
+};
 
 function setupAutoUpdate(win: BaseWindow) {
   if (!app.isPackaged || flag('no-update')) { setUpdate('disabled'); console.log('[update] disabled (dev build or --no-update)'); return; }
@@ -176,29 +185,39 @@ function setupAutoUpdate(win: BaseWindow) {
   try {
     autoUpdater = (require('electron-updater') as typeof import('electron-updater')).autoUpdater;
   } catch (e) { setUpdate('unavailable', String(e)); console.log('[update] unavailable', e); return; }
-  {
-    const tag = (m: unknown) => `[update] ${typeof m === 'string' ? m : JSON.stringify(m)}`;
-    autoUpdater.logger = {
-      info: (m: unknown) => console.log(tag(m)), warn: (m: unknown) => console.log(tag(m)),
-      error: (m: unknown) => console.log(tag(m)), debug: () => {},
-    };
-    autoUpdater.autoDownload = true;
-    setUpdate('checking', app.getVersion());
-    console.log(`[update] checking GitHub Releases (current ${app.getVersion()})`);
-    autoUpdater.on('error', (e) => { setUpdate('error', String(e?.message ?? e)); console.log('[update] error', e?.message ?? e); });
-    autoUpdater.on('update-not-available', (i) => { setUpdate('up-to-date', i?.version ?? ''); console.log('[update] up to date', i?.version ?? ''); });
-    autoUpdater.on('update-available', (i) => console.log('[update] available', i.version));
-    autoUpdater.on('update-downloaded', async (i) => {
-      const r = await dialog.showMessageBox(win, {
-        type: 'info', buttons: ['Reiniciar agora', 'Depois'], defaultId: 0, cancelId: 1,
-        title: 'ThirdRail', message: `ThirdRail ${i.version} foi baixado.`, detail: 'A atualização será instalada ao reiniciar.',
-      });
-      if (r.response === 0) autoUpdater.quitAndInstall();
+  const tag = (m: unknown) => `[update] ${typeof m === 'string' ? m : JSON.stringify(m)}`;
+  autoUpdater.logger = {
+    info: (m: unknown) => console.log(tag(m)), warn: (m: unknown) => console.log(tag(m)),
+    error: (m: unknown) => console.log(tag(m)), debug: () => {},
+  };
+  autoUpdater.autoDownload = true;
+  let downloaded = false;
+  autoUpdater.on('checking-for-update', () => setUpdate('checking'));
+  autoUpdater.on('error', (e) => { setUpdate('error', String(e?.message ?? e).split('\n')[0].slice(0, 300)); console.log('[update] error', e?.message ?? e); });
+  autoUpdater.on('update-not-available', (i) => { setUpdate('up-to-date', '', { version: i?.version }); console.log('[update] up to date', i?.version ?? ''); });
+  autoUpdater.on('update-available', (i) => { setUpdate('downloading', '', { version: i.version, percent: 0 }); console.log('[update] available', i.version); });
+  autoUpdater.on('download-progress', (p) => setUpdate('downloading', '', { percent: Math.round(p.percent) }));
+  autoUpdater.on('update-downloaded', async (i) => {
+    downloaded = true;
+    setUpdate('downloaded', '', { version: i.version });
+    const r = await dialog.showMessageBox(win, {
+      type: 'info', buttons: ['Reiniciar agora', 'Depois'], defaultId: 0, cancelId: 1,
+      title: 'ThirdRail', message: `ThirdRail ${i.version} foi baixado.`, detail: 'A atualização será instalada ao reiniciar (ou quando você fechar o ThirdRail).',
     });
+    if (r.response === 0) autoUpdater.quitAndInstall();
+  });
+  updateCheck = () => {
+    if (downloaded) { autoUpdater.quitAndInstall(); return; }
+    if (updateState.phase === 'checking' || updateState.phase === 'downloading') return;
+    setUpdate('checking');
+    console.log(`[update] checking GitHub Releases (current ${app.getVersion()})`);
     autoUpdater.checkForUpdates()
       .then((r) => { if (!r) { setUpdate('inactive', 'updater inactive on this platform/package'); console.log('[update] no check performed (updater inactive on this platform/package)'); } })
-      .catch((e) => console.log('[update] check failed', e?.message ?? e));
-  }
+      .catch((e) => { setUpdate('error', String(e?.message ?? e).split('\n')[0].slice(0, 300)); console.log('[update] check failed', e?.message ?? e); });
+  };
+  updateCheck();
+  // long sessions: look again every 2 hours
+  setInterval(() => { if (!downloaded) updateCheck?.(); }, 2 * 3600 * 1000).unref?.();
 }
 
 async function main() {
@@ -320,6 +339,9 @@ async function main() {
   // ---------- startup screen ----------
   let result: StartupResult | null = null;
   const fpsCapArg = Number(arg('fps-cap') ?? 0);
+  updateSink = (st) => { if (!game.isDestroyed()) game.send('thirdrail:update', st); };
+  ipcMain.handle('thirdrail:update-state', () => ({ ...updateState }));
+  ipcMain.on('thirdrail:update-check', (e) => { if (e.sender === game) updateCheck?.(); });
   ipcMain.on('thirdrail:launch-options', (e) => {
     e.returnValue = {
       fpsCap: Number.isFinite(fpsCapArg) ? fpsCapArg : 0,

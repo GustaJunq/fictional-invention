@@ -676,6 +676,11 @@ async function phaseDist() {
       return (globalThis as any).__thirdrailUpdate;
     });
     check('Dist: auto-update check ran without breaking the app (no release published yet)', !!upd && upd.phase !== 'not-started' && upd.phase !== 'disabled' && upd.phase !== 'unavailable', JSON.stringify(upd));
+    // the page knows the same state: F1 → "Atualização" line (never silent)
+    await toggleMenu(ctx.page, true);
+    const updLine = await ctx.page.evaluate(() => document.querySelector('#tr-update')?.parentElement?.textContent?.replace(/\s+/g, ' ').trim() ?? '');
+    await toggleMenu(ctx.page, false);
+    check('Dist: F1 menu shows the client version and the update status', updLine.includes(`ThirdRail ${upd?.current}`) && !/procurando|só no app/.test(updLine), updLine);
     const lsoOk = await ctx.app.evaluate(async () => {
       for (let i = 0; i < 120; i++) { const l = (globalThis as any).__thirdrailLso; if (l?.status === 'connected') return 'connected'; await new Promise((r) => setTimeout(r, 500)); }
       return (globalThis as any).__thirdrailLso?.status ?? 'none';

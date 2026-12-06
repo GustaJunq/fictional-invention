@@ -24,12 +24,43 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
       - run: node scripts/build.mjs
+      # electron-builder uploads the files in parallel; when the release does not exist yet each upload
+      # can create its own, which left two releases per tag (the updater then 404s on latest.yml).
+      # Creating it first as a draft makes every upload go to that one release.
+      - name: Create the release (draft) before uploading
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          n=$(gh api "repos/$GH_REPO/releases?per_page=100" --jq "[.[] | select(.tag_name==\"$TAG\")] | length")
+          if [ "$n" = 0 ]; then gh release create "$TAG" --draft --verify-tag --title "${TAG#v}" --notes "ThirdRail ${TAG#v}"; fi
       - name: Build installer (publish only for tags)
         run: npx electron-builder --win nsis --x64 --publish ${{ startsWith(github.ref, 'refs/tags/v') && 'always' || 'never' }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       - name: Package must not contain game files
         run: node dist/cli/check-package.js release/win-unpacked
+      # Published only after the package check: one release for the tag, with everything the updater needs.
+      - name: Publish the release
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          n=$(gh api "repos/$GH_REPO/releases?per_page=100" --jq "[.[] | select(.tag_name==\"$TAG\")] | length")
+          if [ "$n" != 1 ]; then echo "::error::$n releases for $TAG (expected 1)"; exit 1; fi
+          assets=$(gh release view "$TAG" --json assets --jq '.assets[].name')
+          echo "$assets"
+          for a in latest.yml "ThirdRail-Setup-${TAG#v}.exe" "ThirdRail-Setup-${TAG#v}.exe.blockmap"; do
+            grep -qxF "$a" <<<"$assets" || { echo "::error::missing $a in release $TAG"; exit 1; }
+          done
+          grep -q "version: ${TAG#v}$" release/latest.yml || { echo "::error::latest.yml is not ${TAG#v}"; exit 1; }
+          gh release edit "$TAG" --draft=false --latest
       - uses: actions/upload-artifact@v4
         with:
           name: ThirdRail-installer
