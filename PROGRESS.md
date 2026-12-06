@@ -321,8 +321,8 @@ Instalador e atualização (Fase 5)
 - [ ] Fechar e abrir de novo: a tela passa rápido (só verificação) e o jogo abre.
 - [ ] Apagar/alterar um arquivo em `game-cache\builds\<versão>\assets` → ao abrir, é reparado sozinho.
 - [x] Tag `v0.1.1` criada e publicada pelo workflow.
-- [ ] `version` já está em 0.1.2 no branch: criar a tag `v0.1.2` no commit "Release 0.1.2" → com a 0.1.1
-      instalada aberta, o app baixa a 0.1.2 (LiveSplit One dentro do ThirdRail) e pergunta "Reiniciar agora".
+- [x] Tag `v0.1.2` → workflow publicou `ThirdRail-Setup-0.1.2.exe` + `latest.yml` (versão 0.1.2).
+- [ ] Com a 0.1.1 instalada aberta, o app baixa a 0.1.2 (LiveSplit One dentro do ThirdRail) e pergunta "Reiniciar agora".
 - [ ] Desinstalar: o ThirdRail sai; o cache do jogo em `%APPDATA%\ThirdRail` fica (apague à mão se quiser).
 
 Instalação e wrapper
